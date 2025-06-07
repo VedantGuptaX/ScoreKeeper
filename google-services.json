@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "704140971421",
+    "project_id": "scorekeeper-d8636",
+    "storage_bucket": "scorekeeper-d8636.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:704140971421:android:df87dfda571ccee565b374",
+        "android_client_info": {
+          "package_name": "com.dev.scorekeeper"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD5sjxLvVfXVMYdZqY5CVSiXkA-8SDgrnE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
