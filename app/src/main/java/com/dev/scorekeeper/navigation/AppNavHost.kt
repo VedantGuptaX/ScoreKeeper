@@ -10,9 +10,9 @@ import androidx.navigation.navArgument
 // Active Imports for implemented screens
 import com.dev.scorekeeper.ui.auth.AuthScreen
 import com.dev.scorekeeper.ui.referee.RefereeDashboardScreen
-import com.dev.scorekeeper.ui.referee.match_setup.MatchSetupScreen // NOW ACTIVE
+import com.dev.scorekeeper.ui.referee.matchsetup.MatchSetupScreen // NOW ACTIVE
 import com.dev.scorekeeper.ui.viewer.HomeScreen
-import com.dev.scorekeeper.ui.viewer.match_details.MatchDetailScreen
+import com.dev.scorekeeper.ui.viewer.matchdetails.MatchDetailScreen
 
 // Imports for screens that are not yet created (still commented out)
 // import com.dev.scorekeeper.ui.referee.live_match.LiveMatchControlScreen
@@ -32,8 +32,7 @@ fun AppNavHost(
 ) {
     NavHost(
         navController = navController,
-        startDestination = AppRoutes.Auth.route // Currently set to AuthScreen for referee testing
-        // REMEMBER TO CHANGE THIS BACK TO AppRoutes.Home.route FOR VIEWER DEFAULT LATER
+        startDestination = AppRoutes.Home.route // Public viewer home; referees enter via "Host"
     ) {
         // --- Viewer Flow ---
         composable(AppRoutes.Home.route) {
@@ -41,12 +40,14 @@ fun AppNavHost(
         }
 
         composable(
-            route = AppRoutes.MatchDetails.route,
+            route = AppRoutes.MatchDetails.route + "?tab={tab}",
+            deepLinks = listOf(androidx.navigation.navDeepLink { uriPattern = "scorekeeper://match/{matchId}?tab={tab}" }),
             arguments = listOf(
                 navArgument(AppRoutes.MatchDetails.MATCH_ID_ARG) {
                     type = NavType.StringType
                     nullable = false
-                }
+                },
+                navArgument("tab") { type = NavType.IntType; defaultValue = 0 }
             )
         ) { backStackEntry ->
             val matchId = backStackEntry.arguments?.getString(AppRoutes.MatchDetails.MATCH_ID_ARG)
@@ -65,6 +66,27 @@ fun AppNavHost(
         composable(AppRoutes.RefereeDashboard.route) {
             RefereeDashboardScreen(navController = navController)
         }
+        composable(AppRoutes.Profile.route) { com.dev.scorekeeper.ui.menu.ProfileScreen(navController) }
+        composable(AppRoutes.PastMatches.route) { com.dev.scorekeeper.ui.menu.PastMatchesScreen(navController) }
+        composable(AppRoutes.Settings.route) { com.dev.scorekeeper.ui.menu.SettingsScreen(navController) }
+        composable(AppRoutes.About.route) { com.dev.scorekeeper.ui.menu.AboutScreen(navController) }
+        composable(
+            route = AppRoutes.Roster.route,
+            arguments = listOf(navArgument("matchId") { type = NavType.StringType })
+        ) { com.dev.scorekeeper.ui.referee.RosterScreen(navController) }
+        composable(
+            route = AppRoutes.LiveMatchControl.route,
+            arguments = listOf(navArgument("matchId") { type = NavType.StringType })
+        ) { com.dev.scorekeeper.ui.referee.MatchControlScreen(navController) }
+        composable(
+            route = AppRoutes.LineupEditor.route,
+            arguments = listOf(navArgument("matchId") { type = NavType.StringType })
+        ) { com.dev.scorekeeper.ui.referee.LineupEditorScreen(navController) }
+        composable(
+            route = AppRoutes.Join.route,
+            deepLinks = listOf(androidx.navigation.navDeepLink { uriPattern = "scorekeeper://join/{code}" }),
+            arguments = listOf(navArgument("code") { type = NavType.StringType; defaultValue = "" })
+        ) { com.dev.scorekeeper.ui.join.JoinMatchScreen(navController) }
         composable(AppRoutes.MatchSetup.route) { // NOW ACTIVE
             MatchSetupScreen(navController = navController)
         }

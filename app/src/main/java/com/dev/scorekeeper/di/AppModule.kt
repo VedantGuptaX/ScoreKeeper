@@ -1,39 +1,35 @@
 package com.dev.scorekeeper.di
 
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.firestore.FirebaseFirestore
+import com.dev.scorekeeper.BuildConfig
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
+import io.github.jan.supabase.SupabaseClient
+import io.github.jan.supabase.auth.Auth
+import io.github.jan.supabase.createSupabaseClient
+import io.github.jan.supabase.postgrest.Postgrest
+import io.github.jan.supabase.realtime.Realtime
+import io.github.jan.supabase.storage.Storage
 import javax.inject.Singleton
 
 /**
- * Hilt module that provides singleton instances of Firebase services.
- * These instances will be available throughout the application.
+ * Hilt module that provides the singleton Supabase client.
+ * URL and anon key come from the root .env file via BuildConfig.
  */
 @Module
-@InstallIn(SingletonComponent::class) // This module's dependencies live as long as the application
+@InstallIn(SingletonComponent::class)
 object AppModule {
 
-    /**
-     * Provides a singleton instance of FirebaseAuth.
-     */
     @Provides
     @Singleton
-    fun provideFirebaseAuth(): FirebaseAuth {
-        return FirebaseAuth.getInstance()
+    fun provideSupabaseClient(): SupabaseClient = createSupabaseClient(
+        supabaseUrl = BuildConfig.SUPABASE_URL,
+        supabaseKey = BuildConfig.SUPABASE_ANON_KEY
+    ) {
+        install(Auth)
+        install(Postgrest)
+        install(Realtime)
+        install(Storage)   // player photo uploads
     }
-
-    /**
-     * Provides a singleton instance of FirebaseFirestore.
-     */
-    @Provides
-    @Singleton
-    fun provideFirebaseFirestore(): FirebaseFirestore {
-        return FirebaseFirestore.getInstance()
-    }
-
-    // Add other global dependencies here as needed later (e.g., Firebase Storage)
 }
-    

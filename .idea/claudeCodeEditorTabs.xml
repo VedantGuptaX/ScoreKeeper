@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="ClaudeCodeEditorTabs">
+    <option name="activeSessionId" value="cfee3a50-48f3-4961-87d7-f2f5180ea3e3" />
+    <option name="openSessionIds">
+      <list>
+        <option value="fac8d576-518d-4207-9540-cd170ea4e0a4" />
+        <option value="cfee3a50-48f3-4961-87d7-f2f5180ea3e3" />
+      </list>
+    </option>
+    <option name="sessionPaths">
+      <map>
+        <entry key="cfee3a50-48f3-4961-87d7-f2f5180ea3e3" value="/sessions/new" />
+        <entry key="fac8d576-518d-4207-9540-cd170ea4e0a4" value="/sessions/467ffc8e-3add-4a7f-9d33-1a0063c1f6cc" />
+      </map>
+    </option>
+    <option name="sessionTitles">
+      <map>
+        <entry key="cfee3a50-48f3-4961-87d7-f2f5180ea3e3" value="Claude Code" />
+        <entry key="fac8d576-518d-4207-9540-cd170ea4e0a4" value="have the context of the fulll project, what it is" />
+      </map>
+    </option>
+  </component>
+</project>

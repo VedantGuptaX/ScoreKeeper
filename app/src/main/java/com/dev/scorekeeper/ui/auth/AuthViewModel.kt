@@ -3,6 +3,7 @@ package com.dev.scorekeeper.ui.auth
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dev.scorekeeper.data.repository.AuthRepository
+import com.dev.scorekeeper.data.repository.EmailNotVerifiedException
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -49,6 +50,8 @@ class AuthViewModel @Inject constructor(
                 } else {
                     _authState.value = AuthState.Error("Invalid credentials or unexpected error during login.")
                 }
+            } catch (e: EmailNotVerifiedException) {
+                _authState.value = AuthState.EmailVerificationRequired(e.message ?: "Please verify your email to continue.")
             } catch (e: Exception) {
                 _authState.value = AuthState.Error(e.localizedMessage ?: "Login failed. An unknown error occurred.")
             }

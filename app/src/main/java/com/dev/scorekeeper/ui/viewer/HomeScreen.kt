@@ -1,237 +1,385 @@
 package com.dev.scorekeeper.ui.viewer
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavController
-import androidx.navigation.compose.rememberNavController
-import com.dev.scorekeeper.data.model.Match // Will be created soon
+import com.dev.scorekeeper.data.model.Match
+import com.dev.scorekeeper.data.model.MatchStatus
 import com.dev.scorekeeper.navigation.AppRoutes
-import com.dev.scorekeeper.ui.common.BlinkingLiveIndicator // Will be created soon
-import com.dev.scorekeeper.ui.theme.ScoreKeeperTheme // Your app's theme
-import com.dev.scorekeeper.ui.theme.White // Your custom White color from Color.kt
+import com.dev.scorekeeper.ui.common.DefaultAvatar
+import com.dev.scorekeeper.ui.common.FootballLoading
+import com.dev.scorekeeper.ui.common.LiveDot
+import com.dev.scorekeeper.ui.common.SlidingToggle
+import com.dev.scorekeeper.ui.common.TeamBadge
+import com.dev.scorekeeper.data.repository.VIEWER_DELAY_SECONDS
+import com.dev.scorekeeper.ui.common.rememberNow
+import com.dev.scorekeeper.ui.common.statusLabel
+import com.dev.scorekeeper.ui.theme.Black
+import com.dev.scorekeeper.ui.theme.GreyDim
+import com.dev.scorekeeper.ui.theme.GreyText
+import com.dev.scorekeeper.ui.theme.Hairline
+import com.dev.scorekeeper.ui.theme.SurfaceDark
+import com.dev.scorekeeper.ui.theme.LiveRed
+import com.dev.scorekeeper.ui.theme.White
+import kotlinx.datetime.Instant
+
+private enum class Filter(val label: String) { ALL("All"), LIVE("Live"), UPCOMING("Upcoming"), FINISHED("Finished") }
 
 /**
- * HomeScreen is the main screen for viewers, displaying a list of live and upcoming matches.
- * Each match is shown as a full-screen card.
- *
- * @param navController The NavController for navigation actions.
- * @param homeViewModel The ViewModel responsible for providing match data. (Will integrate later)
+ * Public home screen: no login needed. Live scores update in realtime.
+ * Referees reach their tools through the "Host" button.
  */
 @Composable
 fun HomeScreen(
     navController: NavController,
-    // homeViewModel: HomeViewModel = hiltViewModel() // Will integrate Hilt later
+    viewModel: HomeViewModel = hiltViewModel()
 ) {
-    // For now, we'll use dummy data. Later, this will come from the HomeViewModel
-    // which will fetch data from Firebase.
-    val dummyMatches = listOf(
-        Match(
-            matchId = "match_1",
-            matchName = "School Championship Final",
-            location = "Main Stadium",
-            totalMatchDurationMinutes = 90,
-            currentMatchTimeSeconds = 3600, // 60 minutes
-            status = "LIVE",
-            teamA = Match.TeamStatus(id = "teamA_1", name = "Eagles", logoUrl = "", score = 2, penaltyScore = 0),
-            teamB = Match.TeamStatus(id = "teamB_1", name = "Sharks", logoUrl = "", score = 1, penaltyScore = 0),
-            halftimeExtraTimeSeconds = 0, fulltimeExtraTimeSeconds = 0, penaltyShootoutTotalShots = 0,
-            currentPenaltyRound = 0
-        ),
-        Match(
-            matchId = "match_2",
-            matchName = "Junior League Match",
-            location = "Field B",
-            totalMatchDurationMinutes = 60,
-            currentMatchTimeSeconds = 0,
-            status = "UPCOMING",
-            teamA = Match.TeamStatus(id = "teamA_2", name = "Wolves", logoUrl = "", score = 0, penaltyScore = 0),
-            teamB = Match.TeamStatus(id = "teamB_2", name = "Bears", logoUrl = "", score = 0, penaltyScore = 0),
-            halftimeExtraTimeSeconds = 0, fulltimeExtraTimeSeconds = 0, penaltyShootoutTotalShots = 0,
-            currentPenaltyRound = 0
-        ),
-        Match(
-            matchId = "match_3",
-            matchName = "Friendly Exhibition",
-            location = "Community Park",
-            totalMatchDurationMinutes = 70,
-            currentMatchTimeSeconds = 4200, // 70 minutes (full time)
-            status = "FINISHED",
-            teamA = Match.TeamStatus(id = "teamA_3", name = "Stars", logoUrl = "", score = 3, penaltyScore = 0),
-            teamB = Match.TeamStatus(id = "teamB_3", name = "Comets", logoUrl = "", score = 3, penaltyScore = 0),
-            halftimeExtraTimeSeconds = 0, fulltimeExtraTimeSeconds = 0, penaltyShootoutTotalShots = 5,
-            currentPenaltyRound = 5 // Assuming penalties are done or not applicable
-        ),
-        Match(
-            matchId = "match_4",
-            matchName = "District Semifinal",
-            location = "City Arena",
-            totalMatchDurationMinutes = 90,
-            currentMatchTimeSeconds = 2700, //45 minutes (half time)
-            status = "HALFTIME",
-            teamA = Match.TeamStatus(id = "teamA_4", name = "Lions", logoUrl = "", score = 1, penaltyScore = 0),
-            teamB = Match.TeamStatus(id = "teamB_4", name = "Tigers", logoUrl = "", score = 1, penaltyScore = 0),
-            halftimeExtraTimeSeconds = 0, fulltimeExtraTimeSeconds = 0, penaltyShootoutTotalShots = 0,
-            currentPenaltyRound = 0
-        )
-    )
+    val state by viewModel.state.collectAsState()
+    var filterIndex by rememberSaveable { mutableIntStateOf(0) }
+    var menuOpen by remember { mutableStateOf(false) }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    val hasQuery = searching && query.isNotBlank()
+    BackHandler(enabled = searching) { searching = false; query = "" }
 
+    val source = if (hasQuery) state.matches.filter { it.matchesQuery(query) } else state.matches
+    val live = source.filter { it.isInProgress }
+    val upcoming = source.filter { it.status == MatchStatus.UPCOMING }
+    val finished = source.filter { it.status == MatchStatus.FINISHED || it.status == MatchStatus.CANCELLED }
+    val now by rememberNow(active = live.any { it.status == MatchStatus.LIVE }, delaySeconds = VIEWER_DELAY_SECONDS)
 
     Column(
-        modifier = Modifier
+        Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background) // Pure black background
-            .padding(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .background(Black)
+            .statusBarsPadding()
     ) {
-        Text(
-            text = "Live Matches",
-            color = White,
-            fontSize = 32.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(bottom = 16.dp)
-        )
-
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-            contentPadding = PaddingValues(bottom = 16.dp) // Padding at the bottom for scrolling
-        ) {
-            items(dummyMatches) { match ->
-                MatchCard(match = match, navController = navController)
-            }
-        }
-    }
-}
-
-/**
- * Composable for a single match card displayed on the HomeScreen.
- * It's a full-screen width card with match details and a blinking indicator for live matches.
- *
- * @param match The Match data to display.
- * @param navController The NavController for navigation when the card is clicked.
- */
-@Composable
-fun MatchCard(match: Match, navController: NavController) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(200.dp) // Fixed height for consistency
-            .clickable {
-                // Navigate to MatchDetailsScreen when the card is clicked
-                navController.navigate(AppRoutes.MatchDetails.createRoute(match.matchId))
-            },
-        colors = CardDefaults.cardColors(containerColor = Color.DarkGray.copy(alpha = 0.5f)), // Slightly transparent dark gray
-        shape = MaterialTheme.shapes.medium, // Apply rounded corners from theme
-        elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
-            // Live Indicator (if match is live)
-            if (match.status == "LIVE") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    BlinkingLiveIndicator(modifier = Modifier.padding(bottom = 8.dp)) // Blinking indicator
-                }
-            } else {
-                Spacer(modifier = Modifier.height(30.dp)) // Maintain spacing if no live indicator
-            }
-
-
-            // Match Name and Location
-            Text(
-                text = match.matchName,
-                color = White,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(vertical = 4.dp)
-            )
-            Text(
-                text = match.location,
-                color = White.copy(alpha = 0.7f),
-                fontSize = 16.sp,
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Scoreboard Summary
+        if (searching) {
+            SearchBar(query = query, onQuery = { query = it }, onClose = { searching = false; query = "" })
+        } else {
+            // Header: bold wordmark + search + avatar that opens the menu
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceAround,
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "${match.teamA.name}: ${match.teamA.score}",
-                    color = White,
-                    fontSize = 28.sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
-                Text(
-                    text = "-",
-                    color = White,
-                    fontSize = 28.sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
-                Text(
-                    text = "${match.teamB.name}: ${match.teamB.score}",
-                    color = White,
-                    fontSize = 28.sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
+                Text("ScoreKeeper", color = White, fontSize = 28.sp, fontWeight = FontWeight.Black, letterSpacing = (-0.5).sp, modifier = Modifier.weight(1f))
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .border(1.dp, White.copy(alpha = 0.6f), CircleShape)
+                        .clickable { searching = true },
+                    contentAlignment = Alignment.Center
+                ) { Icon(Icons.Filled.Search, contentDescription = "Search", tint = White, modifier = Modifier.size(22.dp)) }
+                Spacer(Modifier.width(10.dp))
+                DefaultAvatar(40.dp, Modifier.clickable { menuOpen = true })
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Match Status/Time
-            Text(
-                text = when (match.status) {
-                    "LIVE" -> "Live - ${match.currentMatchTimeSeconds / 60} min"
-                    "HALFTIME" -> "Half Time"
-                    "FULLTIME_REGULAR" -> "Full Time"
-                    "PENALTY_SHOOTOUT" -> "Penalties"
-                    "FINISHED" -> "Finished"
-                    else -> "Upcoming"
-                },
-                color = if (match.status == "LIVE") Color.Green else White.copy(alpha = 0.8f),
-                fontSize = 18.sp,
-                fontWeight = FontWeight.SemiBold
+            SlidingToggle(
+                options = Filter.values().map { it.label },
+                selectedIndex = filterIndex,
+                onSelect = { filterIndex = it },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
             )
+        }
+
+        // Swipe the list left/right to flip between filters; content slides in the swipe direction.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .pointerInput(searching) {
+                    if (searching) return@pointerInput
+                    var drag = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = { drag = 0f },
+                        onHorizontalDrag = { _, dx -> drag += dx },
+                        onDragEnd = {
+                            val max = Filter.values().size - 1
+                            if (drag < -120f && filterIndex < max) filterIndex++
+                            else if (drag > 120f && filterIndex > 0) filterIndex--
+                        }
+                    )
+                }
+        ) {
+            AnimatedContent(
+                targetState = if (searching) 0 else filterIndex,
+                transitionSpec = {
+                    val dir = if (targetState > initialState) 1 else -1
+                    (slideInHorizontally { dir * it / 5 } + fadeIn()) togetherWith (slideOutHorizontally { -dir * it / 5 } + fadeOut())
+                },
+                label = "filter_content"
+            ) { idx ->
+                val filter = Filter.values()[idx]
+                when {
+                    state.loading -> FootballLoading()
+                    state.error != null && state.matches.isEmpty() -> CenterMessage(
+                        "Couldn't load matches.\nCheck your connection.", action = "Retry", onAction = viewModel::load,
+                        secondary = "Try demo mode", onSecondary = viewModel::enableDemo
+                    )
+                    hasQuery && source.isEmpty() -> CenterMessage(
+                        "No match found for “${query.trim()}”.\nTry a team name or a match ID like SK-7K2M9Q."
+                    )
+                    state.matches.isEmpty() -> CenterMessage("No matches yet.\nLive games will show up here.")
+                    else -> LazyColumn(
+                        modifier = Modifier.navigationBarsPadding(),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        fun section(title: String, list: List<Match>, show: Boolean) {
+                            if (!show || list.isEmpty()) return
+                            item(key = "h_$title") { SectionHeader(title, list.size) }
+                            items(list, key = { it.id }) { m -> MatchCard(m, now) { navController.navigate(AppRoutes.MatchDetails.createRoute(m.id)) } }
+                        }
+                        section("LIVE", live, filter == Filter.ALL || filter == Filter.LIVE)
+                        section("UPCOMING", upcoming, filter == Filter.ALL || filter == Filter.UPCOMING)
+                        section("FINISHED", finished, filter == Filter.ALL || filter == Filter.FINISHED)
+                    }
+                }
+            }
+        }
+    }
+
+    if (menuOpen) {
+        MenuSheet(
+            email = viewModel.email(),
+            onDismiss = { menuOpen = false },
+            onSelect = { item ->
+                menuOpen = false
+                navController.navigate(
+                    when (item) {
+                        MenuItem.HOST -> if (viewModel.isReferee()) AppRoutes.RefereeDashboard.route else AppRoutes.Auth.route
+                        MenuItem.JOIN -> AppRoutes.Join.createRoute()
+                        MenuItem.PROFILE -> AppRoutes.Profile.route
+                        MenuItem.PAST -> AppRoutes.PastMatches.route
+                        MenuItem.SETTINGS -> AppRoutes.Settings.route
+                        MenuItem.ABOUT -> AppRoutes.About.route
+                    }
+                )
+            }
+        )
+    }
+}
+
+@Composable
+private fun SectionHeader(title: String, count: Int) {
+    Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 14.dp, bottom = 0.dp)) {
+        Text(title, color = GreyText, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, modifier = Modifier.weight(1f))
+        Text("$count", color = GreyDim, fontSize = 12.sp)
+    }
+}
+
+/** One match as a card: name + status on top, teams around the score, venue at the bottom. */
+@Composable
+internal fun MatchCard(match: Match, now: Instant, onClick: () -> Unit) {
+    val started = match.status != MatchStatus.UPCOMING && match.status != MatchStatus.CANCELLED
+    val finished = match.status == MatchStatus.FINISHED
+    val live = match.status == MatchStatus.LIVE
+    val aWins = finished && (match.teamAScore > match.teamBScore ||
+        (match.teamAScore == match.teamBScore && match.teamAPenaltyScore > match.teamBPenaltyScore))
+    val bWins = finished && (match.teamBScore > match.teamAScore ||
+        (match.teamAScore == match.teamBScore && match.teamBPenaltyScore > match.teamAPenaltyScore))
+    val shape = RoundedCornerShape(20.dp)
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(SurfaceDark)
+            .border(1.dp, White.copy(alpha = if (live) 0.95f else 0.6f), shape)
+            .clickable(onClick = onClick)
+            .padding(16.dp)
+    ) {
+        // Top: match name + status
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(match.matchName, color = GreyText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.weight(1f))
+            Spacer(Modifier.width(8.dp))
+            if (live) { LiveDot(); Spacer(Modifier.width(6.dp)) }
+            Text(
+                match.statusLabel(now).let { if (it == "—") "Upcoming" else it },
+                color = if (live) LiveRed else GreyText,
+                fontSize = 13.sp, fontWeight = FontWeight.ExtraBold
+            )
+        }
+        Spacer(Modifier.height(18.dp))
+
+        // Middle: team | score | team
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            CardTeam(match.teamAName, dim = finished && bWins, modifier = Modifier.weight(1f))
+            Column(Modifier.weight(0.9f), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    if (started) "${match.teamAScore} - ${match.teamBScore}" else "vs",
+                    color = if (live) LiveRed else White,
+                    fontSize = if (started) 32.sp else 22.sp,
+                    fontWeight = FontWeight.Black
+                )
+                if (match.hasPenalties && started) {
+                    Text("(${match.teamAPenaltyScore}) - (${match.teamBPenaltyScore}) pens", color = GreyText, fontSize = 11.sp)
+                }
+            }
+            CardTeam(match.teamBName, dim = finished && aWins, modifier = Modifier.weight(1f))
+        }
+
+        if (match.location.isNotBlank() || match.matchCode.isNotBlank()) {
+            Spacer(Modifier.height(16.dp))
+            Box(Modifier.fillMaxWidth().height(1.dp).background(White.copy(alpha = 0.12f)))
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(match.location, color = GreyText, fontSize = 12.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                if (match.matchCode.isNotBlank()) {
+                    Text(
+                        "#${match.matchCode}", color = White.copy(alpha = 0.75f), fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp
+                    )
+                }
+            }
         }
     }
 }
 
-/**
- * Preview for the HomeScreen.
- * Provides a visual representation of how the screen will look.
- */
-@Preview(showBackground = true)
 @Composable
-fun HomeScreenPreview() {
-    ScoreKeeperTheme {
-        HomeScreen(navController = rememberNavController())
+private fun CardTeam(name: String, dim: Boolean, modifier: Modifier = Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        TeamBadge(name, size = 46.dp)
+        Text(
+            name, color = if (dim) GreyDim else White, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+            maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.Center
+        )
+    }
+}
+
+@Composable
+private fun CenterMessage(text: String, action: String? = null, onAction: () -> Unit = {}, secondary: String? = null, onSecondary: () -> Unit = {}) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text(text, color = GreyText, fontSize = 15.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            if (action != null) {
+                Text(
+                    action, color = Black, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.background(White, RoundedCornerShape(50)).clickable(onClick = onAction)
+                        .padding(horizontal = 20.dp, vertical = 8.dp)
+                )
+            }
+            if (secondary != null) {
+                Text(secondary, color = White, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.border(1.dp, White.copy(alpha = 0.35f), RoundedCornerShape(50))
+                        .clickable(onClick = onSecondary).padding(horizontal = 20.dp, vertical = 8.dp))
+            }
+        }
+    }
+}
+
+
+/** Matches by match ID (with or without "SK-" / "#"), either team name, or the match title. */
+private fun Match.matchesQuery(raw: String): Boolean {
+    val q = raw.trim().removePrefix("#").lowercase()
+    if (q.isEmpty()) return true
+    val compact = q.replace("-", "").replace(" ", "")
+    val code = matchCode.lowercase()
+    return code.contains(q) || code.replace("-", "").contains(compact) ||
+        teamAName.lowercase().contains(q) || teamBName.lowercase().contains(q) || matchName.lowercase().contains(q)
+}
+
+@Composable
+private fun SearchBar(query: String, onQuery: (String) -> Unit, onClose: () -> Unit) {
+    val focus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    Row(
+        Modifier.fillMaxWidth().padding(start = 8.dp, end = 16.dp, top = 14.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(44.dp).clip(CircleShape).clickable(onClick = onClose), contentAlignment = Alignment.Center) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Close search", tint = White)
+        }
+        Row(
+            Modifier
+                .weight(1f)
+                .height(44.dp)
+                .clip(RoundedCornerShape(50))
+                .background(SurfaceDark)
+                .border(1.dp, White.copy(alpha = 0.6f), RoundedCornerShape(50))
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQuery,
+                    singleLine = true,
+                    textStyle = TextStyle(color = White, fontSize = 15.sp),
+                    cursorBrush = SolidColor(White),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus)
+                )
+                if (query.isEmpty()) Text("Search team or match ID", color = GreyText, fontSize = 15.sp)
+            }
+            if (query.isNotEmpty()) {
+                Icon(Icons.Filled.Close, contentDescription = "Clear", tint = GreyText,
+                    modifier = Modifier.size(20.dp).clickable { onQuery("") })
+            }
+        }
     }
 }

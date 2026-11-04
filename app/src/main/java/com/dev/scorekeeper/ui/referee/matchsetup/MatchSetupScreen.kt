@@ -1,184 +1,76 @@
-package com.dev.scorekeeper.ui.referee.match_setup
+package com.dev.scorekeeper.ui.referee.matchsetup
 
-import androidx.compose.foundation.background
+import android.widget.Toast
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavController
-import androidx.navigation.compose.rememberNavController
-import com.dev.scorekeeper.ui.common.CustomButton
-import com.dev.scorekeeper.ui.theme.ScoreKeeperTheme
-import com.dev.scorekeeper.ui.theme.White // Your custom White color
-import com.dev.scorekeeper.ui.theme.Black // Your custom Black color
+import com.dev.scorekeeper.navigation.AppRoutes
+import com.dev.scorekeeper.data.model.Formation
+import com.dev.scorekeeper.ui.common.AppField
+import com.dev.scorekeeper.ui.common.FormationPicker
+import com.dev.scorekeeper.ui.common.PrimaryButton
+import com.dev.scorekeeper.ui.common.ScreenScaffold
+import com.dev.scorekeeper.ui.referee.SetupViewModel
+import com.dev.scorekeeper.ui.theme.GreyText
+import com.dev.scorekeeper.ui.theme.LiveRed
 
-/**
- * MatchSetupScreen Composable for referee to set up a new football match.
- * This screen collects details such as match name, location, total duration,
- * and team A and team B information.
- *
- * @param navController The NavController for navigation actions.
- * @param matchSetupViewModel The ViewModel for handling match setup logic (will be integrated).
- */
-@OptIn(ExperimentalMaterial3Api::class) // For OutlinedTextField
+/** Step 1 of hosting: a match is always between exactly two teams. Players are added in step 2. */
 @Composable
-fun MatchSetupScreen(
-    navController: NavController
-    // viewModel: MatchSetupViewModel = hiltViewModel() // Will integrate later
-) {
-    // State variables for match details
-    var matchName by remember { mutableStateOf("") }
-    var location by remember { mutableStateOf("") }
-    var totalDurationMinutes by remember { mutableStateOf("0") } // Stored as String for TextField
-    var teamAName by remember { mutableStateOf("") }
-    var teamBName by remember { mutableStateOf("") }
+fun MatchSetupScreen(navController: NavController, vm: SetupViewModel = hiltViewModel()) {
+    var name by remember { mutableStateOf("") }
+    var venue by remember { mutableStateOf("") }
+    var half by remember { mutableStateOf("45") }
+    var teamA by remember { mutableStateOf("") }
+    var teamB by remember { mutableStateOf("") }
+    var formA by remember { mutableStateOf(Formation.DEFAULT) }
+    var formB by remember { mutableStateOf(Formation.DEFAULT) }
+    val busy by vm.busy.collectAsState()
+    val error by vm.error.collectAsState()
+    val context = LocalContext.current
 
-    // Placeholder for "Start Match" action
-    val onStartMatchClick: () -> Unit = {
-        // In a real scenario, this would call viewModel.createMatch(...)
-        // and navigate upon successful creation.
-        // For now, let's just print the collected data.
-        println("Match Name: $matchName")
-        println("Location: $location")
-        println("Duration: $totalDurationMinutes minutes")
-        println("Team A Name: $teamAName")
-        println("Team B Name: $teamBName")
+    val halfN = half.toIntOrNull()
+    val valid = name.isNotBlank() && teamA.isNotBlank() && teamB.isNotBlank() &&
+        !teamA.trim().equals(teamB.trim(), ignoreCase = true) && halfN != null && halfN in 5..60
 
-        // Example navigation after "starting" the match (will be to LiveMatchControlScreen)
-        // navController.navigate(AppRoutes.LiveMatchControl.createRoute(matchId))
-    }
+    ScreenScaffold("Host a match", { navController.popBackStack() }) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Text("Match details", color = GreyText, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+            AppField(name, { name = it }, "Match name (e.g. City League Final)")
+            AppField(venue, { venue = it }, "Venue")
+            AppField(half, { half = it.filter(Char::isDigit).take(2) }, "Half length (min)", keyboardType = KeyboardType.Number)
+            Text("Teams (exactly two)", color = GreyText, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, modifier = Modifier.padding(top = 8.dp))
+            AppField(teamA, { teamA = it }, "Team A")
+            AppField(teamB, { teamB = it }, "Team B")
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Set Up New Match", color = White) },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Black, // Black background for top bar
-                    titleContentColor = White // White text color for title
-                )
-            )
-        },
-        containerColor = MaterialTheme.colorScheme.background // Pure black background for the screen
-    ) { paddingValues ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues) // Apply padding from Scaffold
-                .padding(horizontal = 16.dp, vertical = 8.dp)
-                .verticalScroll(rememberScrollState()), // Make screen scrollable for smaller devices
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp) // Spacing between input fields
-        ) {
-            Spacer(modifier = Modifier.height(8.dp)) // Initial spacer from top bar
-
-            // Match Name Input
-            OutlinedTextField(
-                value = matchName,
-                onValueChange = { matchName = it },
-                label = { Text("Match Name", color = White.copy(alpha = 0.7f)) },
-                singleLine = true,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = White, unfocusedBorderColor = White.copy(alpha = 0.5f),
-                    cursorColor = White, focusedTextColor = White, unfocusedTextColor = White,
-                    focusedLabelColor = White, unfocusedLabelColor = White.copy(alpha = 0.7f)
-                ),
-                shape = MaterialTheme.shapes.medium,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            // Location Input
-            OutlinedTextField(
-                value = location,
-                onValueChange = { location = it },
-                label = { Text("Location", color = White.copy(alpha = 0.7f)) },
-                singleLine = true,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = White, unfocusedBorderColor = White.copy(alpha = 0.5f),
-                    cursorColor = White, focusedTextColor = White, unfocusedTextColor = White,
-                    focusedLabelColor = White, unfocusedLabelColor = White.copy(alpha = 0.7f)
-                ),
-                shape = MaterialTheme.shapes.medium,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            // Total Duration Input
-            OutlinedTextField(
-                value = totalDurationMinutes,
-                onValueChange = { newValue ->
-                    // Allow only digits
-                    totalDurationMinutes = newValue.filter { it.isDigit() }
+            Text("Formations", color = GreyText, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, modifier = Modifier.padding(top = 8.dp))
+            Text("Pick the number of players, then the formation. Do this before the match starts.", color = GreyText, fontSize = 13.sp)
+            FormationPicker(teamA.ifBlank { "Team A" }, formA) { formA = it }
+            FormationPicker(teamB.ifBlank { "Team B" }, formB) { formB = it }
+            error?.let { Text(it, color = LiveRed, fontSize = 13.sp) }
+            Spacer(Modifier.height(4.dp))
+            PrimaryButton(
+                if (busy) "Creating…" else "Create match & add players",
+                onClick = {
+                    vm.create(name, venue, halfN!!, teamA, teamB, formA, formB) { id ->
+                        Toast.makeText(context, "Match created", Toast.LENGTH_SHORT).show()
+                        navController.navigate(AppRoutes.Roster.createRoute(id)) {
+                            popUpTo(AppRoutes.MatchSetup.route) { inclusive = true }
+                        }
+                    }
                 },
-                label = { Text("Total Duration (minutes)", color = White.copy(alpha = 0.7f)) },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = White, unfocusedBorderColor = White.copy(alpha = 0.5f),
-                    cursorColor = White, focusedTextColor = White, unfocusedTextColor = White,
-                    focusedLabelColor = White, unfocusedLabelColor = White.copy(alpha = 0.7f)
-                ),
-                shape = MaterialTheme.shapes.medium,
-                modifier = Modifier.fillMaxWidth()
+                enabled = valid && !busy
             )
-
-            // Team A Name Input
-            OutlinedTextField(
-                value = teamAName,
-                onValueChange = { teamAName = it },
-                label = { Text("Team A Name", color = White.copy(alpha = 0.7f)) },
-                singleLine = true,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = White, unfocusedBorderColor = White.copy(alpha = 0.5f),
-                    cursorColor = White, focusedTextColor = White, unfocusedTextColor = White,
-                    focusedLabelColor = White, unfocusedLabelColor = White.copy(alpha = 0.7f)
-                ),
-                shape = MaterialTheme.shapes.medium,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            // Team B Name Input
-            OutlinedTextField(
-                value = teamBName,
-                onValueChange = { teamBName = it },
-                label = { Text("Team B Name", color = White.copy(alpha = 0.7f)) },
-                singleLine = true,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = White, unfocusedBorderColor = White.copy(alpha = 0.5f),
-                    cursorColor = White, focusedTextColor = White, unfocusedTextColor = White,
-                    focusedLabelColor = White, unfocusedLabelColor = White.copy(alpha = 0.7f)
-                ),
-                shape = MaterialTheme.shapes.medium,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Spacer(modifier = Modifier.height(24.dp)) // Spacer before the button
-
-            // Start Match Button
-            CustomButton(
-                text = "Start Match",
-                onClick = onStartMatchClick,
-                modifier = Modifier.fillMaxWidth(0.6f)
-            )
-
-            Spacer(modifier = Modifier.height(16.dp)) // Spacer at the bottom
+            Text("You can add players next, by hand or by sharing a join link.", color = GreyText, fontSize = 13.sp)
         }
-    }
-}
-
-/**
- * Preview for the MatchSetupScreen.
- */
-@Preview(showBackground = true, widthDp = 360, heightDp = 640)
-@Composable
-fun MatchSetupScreenPreview() {
-    ScoreKeeperTheme {
-        MatchSetupScreen(navController = rememberNavController())
     }
 }

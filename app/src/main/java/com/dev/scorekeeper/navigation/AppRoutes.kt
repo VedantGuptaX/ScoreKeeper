@@ -15,6 +15,17 @@ sealed class AppRoutes(val route: String) {
     // Referee Flow
     object RefereeDashboard : AppRoutes("referee_dashboard_screen")
     object MatchSetup : AppRoutes("match_setup_screen")
+    object Roster : AppRoutes("roster_screen/{matchId}") {
+        const val MATCH_ID_ARG = "matchId"
+        fun createRoute(matchId: String) = "roster_screen/$matchId"
+    }
+    object LineupEditor : AppRoutes("lineup_editor/{matchId}") {
+        fun createRoute(matchId: String) = "lineup_editor/$matchId"
+    }
+    // Player join: scorekeeper://join/<code> or entered by hand
+    object Join : AppRoutes("join_screen?code={code}") {
+        fun createRoute(code: String = "") = "join_screen?code=$code"
+    }
     object LiveMatchControl : AppRoutes("live_match_control_screen/{matchId}") {
         // Define argument keys for navigation
         const val MATCH_ID_ARG = "matchId"
@@ -29,6 +40,12 @@ sealed class AppRoutes(val route: String) {
         // Helper function to create the route with arguments
         fun createRoute(matchId: String) = "penalty_shootout_screen/$matchId"
     }
+
+    // Menu
+    object Profile : AppRoutes("profile_screen")
+    object PastMatches : AppRoutes("past_matches_screen")
+    object Settings : AppRoutes("settings_screen")
+    object About : AppRoutes("about_screen")
 
     // Viewer Flow
     object Home : AppRoutes("home_screen") // Home screen for viewers

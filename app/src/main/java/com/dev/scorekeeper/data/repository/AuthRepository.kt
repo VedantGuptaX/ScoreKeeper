@@ -35,7 +35,13 @@ interface AuthRepository {
     /**
      * Logs out the currently authenticated referee.
      */
-    fun logoutReferee()
+    suspend fun logoutReferee()
+
+    /** Email of the signed-in referee, or null for guests. */
+    fun currentUserEmail(): String?
+
+    /** Id of the signed-in referee, or null for guests. */
+    fun currentUserId(): String?
 
     /**
      * Sends an email verification link to the current user.

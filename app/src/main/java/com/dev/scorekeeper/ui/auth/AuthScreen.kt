@@ -106,6 +106,9 @@ fun AuthScreen(
     // Determine the error message to display (from AuthState.Error)
     val currentErrorMessage = (authState as? AuthState.Error)?.message
 
+    // Determine if email verification UI should be shown
+    val showEmailVerificationUI = authState is AuthState.EmailVerificationRequired || authState is AuthState.EmailVerificationSent
+
     // Combine error and info messages for display, prioritizing error
     val messageToDisplay = currentErrorMessage ?: infoMessage
 

@@ -19,8 +19,14 @@ import dagger.hilt.android.AndroidEntryPoint // Import this!
  */
 @AndroidEntryPoint // ADD THIS LINE
 class MainActivity : ComponentActivity() {
+    // Injected before setContent, so the saved theme is applied from the very first frame
+    @javax.inject.Inject lateinit var settings: com.dev.scorekeeper.data.AppSettings
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.setBackgroundDrawable(
+            android.graphics.drawable.ColorDrawable(if (settings.darkTheme.value) 0xFF000000.toInt() else 0xFFFFFFFF.toInt())
+        )
         setContent {
             ScoreKeeperTheme {
                 // A surface container using the 'background' color from the theme
@@ -29,6 +35,12 @@ class MainActivity : ComponentActivity() {
                     color = MaterialTheme.colorScheme.background
                 ) {
                     val navController = rememberNavController()
+                    // Links opened while the app is already running (singleTop)
+                    androidx.compose.runtime.DisposableEffect(navController) {
+                        val listener = androidx.core.util.Consumer<android.content.Intent> { navController.handleDeepLink(it) }
+                        addOnNewIntentListener(listener)
+                        onDispose { removeOnNewIntentListener(listener) }
+                    }
                     AppNavHost(navController = navController)
                 }
             }

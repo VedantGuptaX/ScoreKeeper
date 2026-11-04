@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,11 +32,7 @@ fun LoadingScreen(modifier: Modifier = Modifier) {
             .background(Black.copy(alpha = 0.7f)), // Semi-transparent black background
         contentAlignment = Alignment.Center // Center content in the box
     ) {
-        CircularProgressIndicator(
-            modifier = Modifier.size(50.dp), // Size of the loading spinner
-            color = White, // White color for the spinner
-            strokeWidth = 4.dp // Thickness of the spinner line
-        )
+        FootballLoader(size = 64.dp)
     }
 }
 

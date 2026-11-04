@@ -1,123 +1,108 @@
 package com.dev.scorekeeper.data.repository
 
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
-import com.google.firebase.auth.FirebaseAuthInvalidUserException
-import com.google.firebase.auth.FirebaseAuthUserCollisionException
-import kotlinx.coroutines.tasks.await
+import io.github.jan.supabase.SupabaseClient
+import io.github.jan.supabase.auth.auth
+import io.github.jan.supabase.auth.providers.builtin.Email
+import io.github.jan.supabase.auth.OtpType
+import io.github.jan.supabase.auth.status.SessionStatus
 import javax.inject.Inject
 import javax.inject.Singleton
 
+/** Thrown on login when the account exists but the email link hasn't been clicked yet. */
+class EmailNotVerifiedException : Exception("Please verify your email to continue.")
+
 /**
- * Implementation of AuthRepository that uses Firebase Authentication for referee login and signup,
- * and now includes sending email verification after signup.
- * This class handles direct interaction with the FirebaseAuth SDK.
- *
- * @param firebaseAuth The FirebaseAuth instance, typically provided via Dependency Injection.
+ * AuthRepository backed by Supabase Auth (email + password, email confirmation on).
  */
 @Singleton
 class AuthRepositoryImpl @Inject constructor(
-    private val firebaseAuth: FirebaseAuth
+    private val supabase: SupabaseClient
 ) : AuthRepository {
 
-    /**
-     * Attempts to register a new referee with Firebase Authentication.
-     * If successful, it also sends an email verification link to the registered email.
-     *
-     * @param email The new referee's email address.
-     * @param password The new referee's password.
-     * @return True if registration is successful and verification email is sent, false otherwise.
-     * @throws Exception with a specific message on signup failure (e.g., email already in use, weak password).
-     */
+    private val auth get() = supabase.auth
+
+    // Email awaiting verification; needed to resend the confirmation mail (no session exists yet).
+    private var pendingEmail: String? = null
+
     override suspend fun signupReferee(email: String, password: String): Boolean {
         return try {
-            val authResult = firebaseAuth.createUserWithEmailAndPassword(email, password).await()
-            // After successful user creation, send email verification
-            authResult.user?.sendEmailVerification()?.await()
-            true // Signup successful and verification email sent
-        } catch (e: FirebaseAuthUserCollisionException) {
-            throw Exception("This email address is already registered.")
-        } catch (e: FirebaseAuthInvalidCredentialsException) {
-            throw Exception("Password is too weak. Please choose a stronger password (min 6 characters).")
+            auth.signUpWith(Email) {
+                this.email = email.trim()
+                this.password = password
+            }
+            pendingEmail = email.trim()
+            true // With "Confirm email" on, Supabase sends the verification mail.
         } catch (e: Exception) {
-            throw Exception(e.localizedMessage ?: "Signup failed. An unknown error occurred.")
+            throw Exception(friendly(e, "Signup failed. Please try again."))
         }
     }
 
-    /**
-     * Attempts to log in a referee using Firebase Authentication.
-     *
-     * @param email The referee's email address.
-     * @param password The referee's password.
-     * @return True if login is successful.
-     * @throws Exception with a specific message on login failure (e.g., invalid credentials, no user found).
-     */
     override suspend fun loginReferee(email: String, password: String): Boolean {
         return try {
-            firebaseAuth.signInWithEmailAndPassword(email, password).await()
-            true // Login successful
-        } catch (e: FirebaseAuthInvalidCredentialsException) {
-            throw Exception("Invalid password. Please try again.")
-        } catch (e: FirebaseAuthInvalidUserException) {
-            throw Exception("No referee found with this email. Please check your email.")
+            auth.signInWith(Email) {
+                this.email = email.trim()
+                this.password = password
+            }
+            true
         } catch (e: Exception) {
-            throw Exception(e.localizedMessage ?: "Login failed. Please try again later.")
+            val msg = e.message.orEmpty()
+            if (msg.contains("not confirmed", ignoreCase = true)) {
+                pendingEmail = email.trim()
+                throw EmailNotVerifiedException()
+            }
+            throw Exception(friendly(e, "Login failed. Please try again."))
         }
     }
 
-    /**
-     * Checks if a referee is currently logged in.
-     * @return True if a referee session exists, false otherwise.
-     */
-    override fun isRefereeLoggedIn(): Boolean {
-        return firebaseAuth.currentUser != null
+    override fun isRefereeLoggedIn(): Boolean = auth.currentSessionOrNull() != null
+
+    override suspend fun logoutReferee() {
+        runCatching { auth.signOut() }
     }
 
-    /**
-     * Logs out the currently authenticated referee.
-     */
-    override fun logoutReferee() {
-        firebaseAuth.signOut()
-    }
+    override fun currentUserEmail(): String? = auth.currentUserOrNull()?.email
 
-    /**
-     * Sends an email verification link to the current user.
-     * @throws Exception if sending fails or no user is logged in.
-     */
+    override fun currentUserId(): String? = auth.currentUserOrNull()?.id
+
     override suspend fun sendEmailVerification() {
+        val email = pendingEmail ?: auth.currentUserOrNull()?.email
+            ?: throw Exception("Enter your email and sign up or log in first.")
         try {
-            firebaseAuth.currentUser?.sendEmailVerification()?.await()
+            auth.resendEmail(OtpType.Email.SIGNUP, email)
         } catch (e: Exception) {
-            throw Exception(e.localizedMessage ?: "Failed to send verification email.")
+            throw Exception(friendly(e, "Failed to send verification email."))
         }
     }
 
-    /**
-     * Reloads the current user's authentication state from Firebase.
-     * This is useful to refresh the isEmailVerified property without re-logging in.
-     * @throws Exception if reloading fails or no user is logged in.
-     */
     override suspend fun reloadCurrentUser() {
+        if (auth.currentSessionOrNull() == null) return
         try {
-            firebaseAuth.currentUser?.reload()?.await()
+            auth.retrieveUserForCurrentSession(updateSession = true)
         } catch (e: Exception) {
-            throw Exception(e.localizedMessage ?: "Failed to refresh user status.")
+            throw Exception(friendly(e, "Failed to refresh user status."))
         }
     }
 
-    /**
-     * Checks if the currently logged-in referee's email is verified.
-     * Automatically reloads user state before checking to get the latest status.
-     * @return True if a user is logged in and their email is verified, false otherwise.
-     */
     override suspend fun isCurrentUserEmailVerified(): Boolean {
         return try {
-            firebaseAuth.currentUser?.reload()?.await() // Reload to get latest status
-            firebaseAuth.currentUser?.isEmailVerified == true
+            reloadCurrentUser()
+            auth.currentUserOrNull()?.emailConfirmedAt != null
         } catch (e: Exception) {
-            // Log the error but don't crash, assume not verified if reload fails
-            println("Error reloading user for email verification check: ${e.localizedMessage}")
             false
+        }
+    }
+
+    private fun friendly(e: Exception, fallback: String): String {
+        val m = e.message.orEmpty()
+        return when {
+            m.contains("already registered", true) -> "This email address is already registered."
+            m.contains("invalid login", true) || m.contains("invalid_credentials", true) ->
+                "Invalid email or password."
+            m.contains("password", true) && m.contains("least", true) ->
+                "Password is too weak (min 6 characters)."
+            m.contains("rate limit", true) -> "Too many attempts. Please wait a minute and retry."
+            m.isNotBlank() -> m.lineSequence().first()
+            else -> fallback
         }
     }
 }

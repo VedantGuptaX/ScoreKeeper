@@ -2,31 +2,24 @@ package com.dev.scorekeeper.di
 
 import com.dev.scorekeeper.data.repository.AuthRepository
 import com.dev.scorekeeper.data.repository.AuthRepositoryImpl
-import com.google.firebase.auth.FirebaseAuth
+import com.dev.scorekeeper.data.repository.MatchRepository
+import com.dev.scorekeeper.data.repository.SwitchingMatchRepository
+import dagger.Binds
 import dagger.Module
-import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import javax.inject.Singleton
 
-/**
- * Hilt module that provides implementations for repository interfaces.
- * This allows for injecting the interface and Hilt provides the concrete implementation.
- */
+/** Binds repository interfaces to their implementations. */
 @Module
-@InstallIn(SingletonComponent::class) // These dependencies live as long as the application
-object RepositoryModule {
+@InstallIn(SingletonComponent::class)
+abstract class RepositoryModule {
 
-    /**
-     * Provides a singleton instance of AuthRepository.
-     * Hilt will automatically provide FirebaseAuth instance from AppModule.
-     */
-    @Provides
+    @Binds
     @Singleton
-    fun provideAuthRepository(firebaseAuth: FirebaseAuth): AuthRepository {
-        return AuthRepositoryImpl(firebaseAuth)
-    }
+    abstract fun bindAuthRepository(impl: AuthRepositoryImpl): AuthRepository
 
-    // Add other repository provides functions here as needed later (e.g., MatchRepository)
+    @Binds
+    @Singleton
+    abstract fun bindMatchRepository(impl: SwitchingMatchRepository): MatchRepository
 }
-    
