@@ -12,7 +12,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -78,10 +83,11 @@ fun MatchDetailScreen(
                 "‹", color = White, fontSize = 32.sp,
                 modifier = Modifier.clickable { navController.popBackStack() }.padding(horizontal = 12.dp)
             )
-            Column(Modifier.weight(1f).padding(end = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(detail?.match?.matchName ?: "Match", color = White, fontSize = 19.sp, fontWeight = FontWeight.Black, maxLines = 1)
                 detail?.match?.location?.takeIf { it.isNotBlank() }?.let { Text(it, color = GreyText, fontSize = 12.sp, maxLines = 1) }
             }
+            if (detail != null) AlertsBell(detail.match, viewModel) else Spacer(Modifier.width(48.dp))
         }
 
         when {
@@ -328,6 +334,60 @@ private fun Centered(text: String, action: String? = null, onAction: () -> Unit 
                 Text(action, color = Black, fontSize = 14.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.background(White, RoundedCornerShape(50)).clickable(onClick = onAction)
                         .padding(horizontal = 20.dp, vertical = 8.dp))
+            }
+        }
+    }
+}
+
+
+// ---------------------------------------------------------------- alerts (push notifications)
+
+/** Bell in the top bar: follow this match or either team to get goal / card / kick-off / full-time alerts. */
+@Composable
+private fun AlertsBell(match: Match, viewModel: MatchDetailViewModel) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val follows by viewModel.follows.collectAsState()
+    var open by remember { mutableStateOf(false) }
+    var pending by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+    fun toggle(kind: String, target: String) = viewModel.toggleFollow(kind, target) { err ->
+        if (err != null) android.widget.Toast.makeText(context, err, android.widget.Toast.LENGTH_LONG).show()
+    }
+    // Android 13+ asks once for permission to show notifications
+    val permission = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (!granted) android.widget.Toast.makeText(context, "Turn on notifications for ScoreKeeper in Settings to get alerts", android.widget.Toast.LENGTH_LONG).show()
+        pending?.let { toggle(it.first, it.second) }; pending = null
+    }
+    fun choose(kind: String, target: String) {
+        open = false
+        val needsAsk = android.os.Build.VERSION.SDK_INT >= 33 && !viewModel.following(kind, target, follows) &&
+            androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (needsAsk) { pending = kind to target; permission.launch(android.Manifest.permission.POST_NOTIFICATIONS) } else toggle(kind, target)
+    }
+
+    val any = viewModel.following("match", match.id, follows) ||
+        viewModel.following("team", match.teamAName, follows) || viewModel.following("team", match.teamBName, follows)
+    Box {
+        androidx.compose.material3.IconButton(onClick = { open = true }) {
+            androidx.compose.material3.Icon(
+                if (any) Icons.Filled.Notifications else Icons.Outlined.NotificationsNone,
+                contentDescription = "Alerts", tint = White
+            )
+        }
+        androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            listOf(
+                Triple("match", match.id, "this match"),
+                Triple("team", match.teamAName, match.teamAName),
+                Triple("team", match.teamBName, match.teamBName)
+            ).forEach { (kind, target, label) ->
+                val on = viewModel.following(kind, target, follows)
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text((if (on) "✓ Following " else "Follow ") + label) },
+                    onClick = { choose(kind, target) }
+                )
             }
         }
     }

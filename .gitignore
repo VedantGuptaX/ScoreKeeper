@@ -16,3 +16,6 @@ local.properties
 
 # Secrets
 .env
+
+# Firebase config (per-developer)
+app/google-services.json

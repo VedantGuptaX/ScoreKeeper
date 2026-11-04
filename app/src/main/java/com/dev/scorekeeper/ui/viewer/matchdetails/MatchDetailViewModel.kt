@@ -25,12 +25,26 @@ data class MatchDetailUiState(
 class MatchDetailViewModel @Inject constructor(
     private val matches: MatchRepository,
     private val auth: com.dev.scorekeeper.data.repository.AuthRepository,
+    private val followRepo: com.dev.scorekeeper.data.push.FollowRepository,
     savedState: SavedStateHandle
 ) : ViewModel() {
 
     private val matchId: String = checkNotNull(savedState[AppRoutes.MatchDetails.MATCH_ID_ARG])
     /** Which tab to open first (0 timeline, 1 lineup, 2 info); set by deep links. */
     val initialTab: Int = savedState.get<Int>("tab") ?: 0
+
+    val follows: StateFlow<Set<String>> = followRepo.follows
+    fun following(kind: String, target: String, set: Set<String>) =
+        if (kind == "match") followRepo.isFollowingMatch(set, target) else followRepo.isFollowingTeam(set, target)
+
+    /** Follow / unfollow; [done] gets null on success or a short error text. */
+    fun toggleFollow(kind: String, target: String, done: (String?) -> Unit) {
+        viewModelScope.launch {
+            done(runCatching { followRepo.toggle(kind, target) }.exceptionOrNull()?.let {
+                com.dev.scorekeeper.ui.common.friendlyError(it, "Couldn't update alerts")
+            })
+        }
+    }
 
     private val _state = MutableStateFlow(MatchDetailUiState())
     val state: StateFlow<MatchDetailUiState> = _state
