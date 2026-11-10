@@ -1,6 +1,23 @@
 package com.dev.scorekeeper.ui.menu
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.Event
+import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.SportsSoccer
+import androidx.compose.material.icons.outlined.Style
+import androidx.compose.material.icons.outlined.Widgets
+import androidx.compose.material.icons.outlined.NotificationsOff
+import androidx.compose.material.icons.outlined.Science
+import androidx.compose.material3.Icon
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.foundation.layout.size
+import com.dev.scorekeeper.ui.theme.SurfaceDark
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -52,13 +69,27 @@ import javax.inject.Inject
 @HiltViewModel
 class MenuViewModel @Inject constructor(
     private val auth: AuthRepository,
-    private val settings: AppSettings
+    private val settings: AppSettings,
+    private val followRepo: com.dev.scorekeeper.data.push.FollowRepository
 ) : ViewModel() {
+    /** Alert kinds switched off (goal, card, status, match). */
+    val alertsOff: StateFlow<Set<String>> = followRepo.alertsOff
+    /** [done] gets null on success or a short error text. */
+    fun setAlert(kind: String, on: Boolean, done: (String?) -> Unit) {
+        viewModelScope.launch {
+            done(runCatching { followRepo.setAlert(kind, on) }.exceptionOrNull()?.let {
+                com.dev.scorekeeper.ui.common.friendlyError(it, "Couldn't change this alert")
+            })
+        }
+    }
+
     private val _email = MutableStateFlow(auth.currentUserEmail())
     val email: StateFlow<String?> = _email
     val demoMode: StateFlow<Boolean> = settings.demoMode
     val darkTheme: StateFlow<Boolean> = settings.darkTheme
     fun setDarkTheme(dark: Boolean) = settings.setDarkTheme(dark)
+    val silentNotifications: StateFlow<Boolean> = settings.silentNotifications
+    fun setSilentNotifications(silent: Boolean) = settings.setSilentNotifications(silent)
 
     fun refresh() { _email.value = auth.currentUserEmail() }
     fun setDemo(on: Boolean) = settings.setDemoMode(on)
@@ -121,35 +152,111 @@ fun PastMatchesScreen(navController: NavController, vm: HomeViewModel = hiltView
 @Composable
 fun SettingsScreen(navController: NavController, vm: MenuViewModel = hiltViewModel()) {
     val demo by vm.demoMode.collectAsState()
+    val silent by vm.silentNotifications.collectAsState()
+    val dark by vm.darkTheme.collectAsState()
     ScreenScaffold("Settings", { navController.popBackStack() }) {
-        Column(Modifier.fillMaxWidth()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Demo mode", color = White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Text("Show simulated matches (one is live and updates every few seconds). Works offline.", color = GreyText, fontSize = 13.sp)
-                }
-                Switch(
-                    checked = demo, onCheckedChange = vm::setDemo,
-                    colors = SwitchDefaults.colors(checkedThumbColor = Black, checkedTrackColor = White,
-                        uncheckedThumbColor = White, uncheckedTrackColor = Black, uncheckedBorderColor = GreyText)
-                )
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp)) {
+            SettingsLabel("NOTIFICATIONS")
+            SettingsGroup {
+                SettingRow(
+                    Icons.Outlined.NotificationsOff, "Silent notifications",
+                    "Alerts still arrive, but muted: no sound, vibration or pop-up. Slide down to see them."
+                ) { SettingSwitch(silent, vm::setSilentNotifications) }
             }
-            Box(Modifier.fillMaxWidth().height(1.dp).background(Hairline))
-            val dark by vm.darkTheme.collectAsState()
-            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Theme", color = White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                Text("Choose how the app looks.", color = GreyText, fontSize = 13.sp)
+
+            SettingsLabel("ALERTS YOU GET")
+            val off by vm.alertsOff.collectAsState()
+            val context = androidx.compose.ui.platform.LocalContext.current
+            fun change(kind: String, on: Boolean) = vm.setAlert(kind, on) { err ->
+                if (err != null) android.widget.Toast.makeText(context, err, android.widget.Toast.LENGTH_LONG).show()
+            }
+            SettingsGroup {
+                SettingRow(Icons.Outlined.SportsSoccer, "Goals", "When a goal is scored.") { SettingSwitch("goal" !in off) { change("goal", it) } }
+                SettingDivider()
+                SettingRow(Icons.Outlined.Style, "Cards", "Yellow and red cards.") { SettingSwitch("card" !in off) { change("card", it) } }
+                SettingDivider()
+                SettingRow(Icons.Outlined.Flag, "Kick-off and full time", "Kick-off, half time, full time and penalties.") { SettingSwitch("status" !in off) { change("status", it) } }
+                SettingDivider()
+                SettingRow(Icons.Outlined.Event, "New matches and reminders", "A new match for a team or player you follow, and a reminder before kick-off.") { SettingSwitch("match" !in off) { change("match", it) } }
+            }
+            Text("These apply to the matches, teams and players you follow.", color = GreyText, fontSize = 12.sp, modifier = Modifier.padding(start = 6.dp, top = 8.dp))
+
+            SettingsLabel("WIDGET")
+            SettingsGroup {
+                SettingRow(Icons.Outlined.Widgets, "Home-screen widget", "The live score of a match you follow, on your home screen.") {
+                    Text(
+                        "Add", color = White, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.clip(RoundedCornerShape(50)).border(1.dp, White.copy(alpha = 0.5f), RoundedCornerShape(50))
+                            .clickable { addWidget(context) }.padding(horizontal = 16.dp, vertical = 9.dp)
+                    )
+                }
+            }
+
+            SettingsLabel("APPEARANCE")
+            SettingsGroup {
+                SettingRow(Icons.Outlined.DarkMode, "Theme", "Choose how the app looks.") {}
                 com.dev.scorekeeper.ui.common.SlidingToggle(
                     options = listOf("White on black", "Black on white"),
                     selectedIndex = if (dark) 0 else 1,
                     onSelect = { vm.setDarkTheme(it == 0) },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 14.dp)
                 )
             }
-            Box(Modifier.fillMaxWidth().height(1.dp).background(Hairline))
+
+            SettingsLabel("ADVANCED")
+            SettingsGroup {
+                SettingRow(Icons.Outlined.Science, "Demo mode", "Show simulated matches. Works offline.") { SettingSwitch(demo, vm::setDemo) }
+            }
+            Spacer(Modifier.height(24.dp))
         }
     }
 }
+
+@Composable
+private fun SettingsLabel(text: String) {
+    Text(text, color = GreyText, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, modifier = Modifier.padding(start = 6.dp, top = 20.dp, bottom = 8.dp))
+}
+
+/** Rounded block that holds one or more setting rows. */
+@Composable
+private fun SettingsGroup(content: @Composable () -> Unit) {
+    val shape = RoundedCornerShape(16.dp)
+    Column(Modifier.fillMaxWidth().clip(shape).background(SurfaceDark).border(1.dp, Hairline, shape)) { content() }
+}
+
+@Composable
+private fun SettingRow(icon: ImageVector, title: String, description: String, trailing: @Composable () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(Hairline), contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = null, tint = White, modifier = Modifier.size(20.dp))
+        }
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Text(title, color = White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text(description, color = GreyText, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 2.dp))
+        }
+        trailing()
+    }
+}
+
+/** Asks Android to pin the widget to the home screen (Android 8+); older phones are told how to add it by hand. */
+private fun addWidget(context: android.content.Context) {
+    val manager = android.appwidget.AppWidgetManager.getInstance(context)
+    if (android.os.Build.VERSION.SDK_INT >= 26 && manager.isRequestPinAppWidgetSupported) {
+        manager.requestPinAppWidget(android.content.ComponentName(context, com.dev.scorekeeper.widget.ScoreWidgetProvider::class.java), null, null)
+    } else {
+        android.widget.Toast.makeText(context, "Press and hold your home screen, tap Widgets, then choose ScoreKeeper.", android.widget.Toast.LENGTH_LONG).show()
+    }
+}
+
+@Composable
+private fun SettingDivider() = Box(Modifier.fillMaxWidth().padding(start = 62.dp).height(1.dp).background(Hairline))
+
+@Composable
+private fun SettingSwitch(checked: Boolean, onChange: (Boolean) -> Unit) = Switch(
+    checked = checked, onCheckedChange = onChange,
+    colors = SwitchDefaults.colors(checkedThumbColor = Black, checkedTrackColor = White,
+        uncheckedThumbColor = White, uncheckedTrackColor = Black, uncheckedBorderColor = GreyText)
+)
 
 @Composable
 fun AboutScreen(navController: NavController) {
@@ -162,6 +269,8 @@ fun AboutScreen(navController: NavController) {
                     "kick-off, goals, cards, substitutions, half time, added time and penalty shoot-outs, following the standard rules of football.",
                 color = GreyText, fontSize = 15.sp, lineHeight = 22.sp
             )
+            Spacer(Modifier.height(6.dp))
+            Pill("Give us feedback") { navController.navigate(AppRoutes.Feedback.route) }
             Text("Version 1.0", color = GreyText, fontSize = 13.sp)
         }
     }

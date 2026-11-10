@@ -42,6 +42,7 @@ private sealed interface Dlg {
     data object DeleteMatch : Dlg
     data object CancelMatch : Dlg
     data object EndDraw : Dlg
+    data object StopAssisting : Dlg
     data object ExtraTime : Dlg
     data class DeleteEvent(val kind: EventKind, val id: String, val label: String) : Dlg
 }
@@ -93,8 +94,12 @@ fun MatchControlScreen(navController: NavController, vm: ManageViewModel = hiltV
                 SyncBanner(state.pending.size, state.syncing, state.rejections, detail.match, onSyncNow = vm::syncNow, onDismissRejections = vm::dismissRejections)
             }
 
-            // ---- phase buttons
-            item { Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            // ---- phase buttons (referee only)
+            if (!state.isOwner) item {
+                Text("You are assisting this match. You can log goals, cards, substitutions and saves; the referee controls the clock and the match phases.",
+                    color = GreyText, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            }
+            if (state.isOwner) item { Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 PhaseButtons(m, detail.penalties, busy || phaseWaits, vm, onExtraTime = { dlg = Dlg.ExtraTime })
                 if (m.status != MatchStatus.CANCELLED) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SmallButton(revertLabel(m) ?: "Undo phase", Modifier.weight(1f), enabled = revertLabel(m) != null && !busy) { dlg = Dlg.RevertPhase }
@@ -145,16 +150,30 @@ fun MatchControlScreen(navController: NavController, vm: ManageViewModel = hiltV
             // ---- manage
             item { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SectionLabel("MANAGE")
-                SmallButton("Players & lineup", Modifier.fillMaxWidth()) { navController.navigate(AppRoutes.Roster.createRoute(m.id)) }
-                SmallButton("Edit match details", Modifier.fillMaxWidth()) { dlg = Dlg.Edit }
+                if (state.isOwner) {
+                    SmallButton("Players & lineup", Modifier.fillMaxWidth()) { navController.navigate(AppRoutes.Roster.createRoute(m.id)) }
+                    SmallButton("Edit match details", Modifier.fillMaxWidth()) { dlg = Dlg.Edit }
+                }
                 SmallButton("Share match link", Modifier.fillMaxWidth()) {
                     context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"; putExtra(Intent.EXTRA_TEXT, "Follow ${m.teamAName} vs ${m.teamBName} live on ScoreKeeper.\nMatch ID: ${m.matchCode}\nOpen: scorekeeper://match/${m.id}")
                     }, "Share match"))
                 }
-                if (m.status == MatchStatus.UPCOMING) SmallButton("Cancel match", Modifier.fillMaxWidth(), danger = true) { dlg = Dlg.CancelMatch }
-                if (m.status == MatchStatus.UPCOMING || m.status == MatchStatus.CANCELLED) SmallButton("Delete match", Modifier.fillMaxWidth(), danger = true) { dlg = Dlg.DeleteMatch }
+                if (m.status == MatchStatus.FINISHED) SmallButton(if (state.reportBusy) "Creating report…" else "Match report (PDF)", Modifier.fillMaxWidth(), enabled = !state.reportBusy) {
+                    vm.buildReport(context) { file ->
+                        val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                        context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                            type = "application/pdf"; putExtra(Intent.EXTRA_STREAM, uri)
+                            putExtra(Intent.EXTRA_SUBJECT, "Match report: ${m.matchName}")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }, "Share match report"))
+                    }
+                }
+                if (state.isOwner && m.status == MatchStatus.UPCOMING) SmallButton("Cancel match", Modifier.fillMaxWidth(), danger = true) { dlg = Dlg.CancelMatch }
+                if (state.isOwner && (m.status == MatchStatus.UPCOMING || m.status == MatchStatus.CANCELLED)) SmallButton("Delete match", Modifier.fillMaxWidth(), danger = true) { dlg = Dlg.DeleteMatch }
+                if (!state.isOwner) SmallButton("Stop assisting this match", Modifier.fillMaxWidth(), danger = true) { dlg = Dlg.StopAssisting }
             } }
+            if (state.isOwner) item { AssistantsCard(state.assistantCode, state.assistants, vm, m.matchName) }
         }
 
         // ---- dialogs
@@ -173,6 +192,9 @@ fun MatchControlScreen(navController: NavController, vm: ManageViewModel = hiltV
                 Text("It stays visible to viewers as “Cancelled”. You can reinstate it later, or delete it.", color = GreyText)
             }
             Dlg.ExtraTime -> ExtraTimeDialog(detail.match, vm) { dlg = null }
+            Dlg.StopAssisting -> AppDialog("Stop assisting?", "Stop", { dlg = null }, { dlg = null; vm.leaveAssistant { navController.popBackStack() } }) {
+                Text("You will no longer see or log events on this match. You can join again with the assistant code.", color = GreyText)
+            }
             Dlg.EndDraw -> AppDialog("End the match as a draw?", "End as draw", { dlg = null }, { dlg = null; vm.run("Match ended as a draw") { finishAsDraw(vm.matchId) } }) {
                 Text("Any penalty kicks recorded so far are discarded, and the final result is published as a draw.", color = GreyText)
             }
@@ -556,16 +578,62 @@ private fun EditDialog(m: Match, vm: ManageViewModel, onClose: () -> Unit) {
     var b by remember { mutableStateOf(m.teamBName) }
     var fa by remember { mutableStateOf(m.teamAFormation) }
     var fb by remember { mutableStateOf(m.teamBFormation) }
+    var kickoff by remember { mutableStateOf(m.kickoffAt) }
     AppDialog("Edit match", "Save", onClose, {
-        vm.run("Match updated") { updateMatch(vm.matchId, name.trim(), venue.trim(), a.trim(), b.trim(), fa, fb) }; onClose()
+        vm.run("Match updated") {
+            updateMatch(vm.matchId, name.trim(), venue.trim(), a.trim(), b.trim(), fa, fb)
+            if (kickoff != m.kickoffAt) setKickoff(vm.matchId, kickoff)
+        }; onClose()
     }, confirmEnabled = name.isNotBlank() && a.isNotBlank() && b.isNotBlank()) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             AppField(name, { name = it }, "Match name"); AppField(venue, { venue = it }, "Venue")
             AppField(a, { a = it }, "Team A"); AppField(b, { b = it }, "Team B")
             if (m.status == MatchStatus.UPCOMING) {
+                com.dev.scorekeeper.ui.common.KickoffField(kickoff, { kickoff = it })
                 FormationPicker(a, fa) { fa = it }
                 FormationPicker(b, fb) { fb = it }
             } else Text("Formations are locked once the match starts.", color = GreyText, fontSize = 12.sp)
+        }
+    }
+}
+
+
+// ------------------------------------------------------------------ assistant referees
+
+@Composable
+private fun AssistantsCard(code: String?, assistants: List<Assistant>, vm: ManageViewModel, matchName: String) {
+    val context = LocalContext.current
+    var confirmNew by remember { mutableStateOf(false) }
+    var removing by remember { mutableStateOf<Assistant?>(null) }
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth()
+        .clip(RoundedCornerShape(16.dp)).background(SurfaceDark).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SectionLabel("ASSISTANT REFEREES")
+        Text("Another referee can log goals, cards, substitutions and saves on this match with this code. They can't change the clock, phases, lineup or settings.",
+            color = GreyText, fontSize = 12.sp)
+        Text(code ?: "······", color = White, fontSize = 30.sp, fontWeight = FontWeight.Black, letterSpacing = 6.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SmallButton("Share code", Modifier.weight(1f), enabled = code != null) {
+                context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, "Assist me at \"$matchName\" on ScoreKeeper: log in, open the menu, choose Host a match, tap “Assist a match” and enter the code $code")
+                }, "Share assistant code"))
+            }
+            SmallButton("New code", Modifier.weight(1f)) { confirmNew = true }
+        }
+        if (assistants.isEmpty()) Text("No assistants yet.", color = GreyText, fontSize = 13.sp)
+        assistants.forEach { a ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(a.email ?: "Assistant", color = White, fontSize = 14.sp, modifier = Modifier.weight(1f), maxLines = 1)
+                Text("Remove", color = LiveRed, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { removing = a }.padding(8.dp))
+            }
+        }
+    }
+    if (confirmNew) AppDialog("Make a new code?", "New code", { confirmNew = false }, { confirmNew = false; vm.newAssistantCode() }) {
+        Text("The old code stops working for new people. Assistants who already joined stay until you remove them.", color = GreyText)
+    }
+    removing?.let { a ->
+        AppDialog("Remove ${a.email ?: "this assistant"}?", "Remove", { removing = null }, { removing = null; vm.removeAssistant(a.userId) }) {
+            Text("They can no longer see or log events on this match.", color = GreyText)
         }
     }
 }

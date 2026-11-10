@@ -1,8 +1,11 @@
 package com.dev.scorekeeper.data.repository
 
+import com.dev.scorekeeper.data.model.Assistant
 import com.dev.scorekeeper.data.model.CardType
+import com.dev.scorekeeper.data.model.Official
 import com.dev.scorekeeper.data.model.EventKind
 import com.dev.scorekeeper.data.model.JoinInfo
+import com.dev.scorekeeper.data.model.LatestEvent
 import com.dev.scorekeeper.data.model.Match
 import com.dev.scorekeeper.data.model.MatchDetail
 import com.dev.scorekeeper.data.model.MatchStatus
@@ -20,6 +23,8 @@ interface MatchRepository {
     // ---- Viewer: always [VIEWER_DELAY_SECONDS] behind the referee (enforced by the server) ----
     fun observeMatches(): Flow<List<Match>>
     fun observeMatchDetail(matchId: String): Flow<MatchDetail>
+    /** Latest goal / card of every match in progress (match id -> event), 30 s behind like the rest of the viewer data. */
+    fun observeLatestEvents(): Flow<Map<String, LatestEvent>> = kotlinx.coroutines.flow.flowOf(emptyMap())
 
     // ---- Referee / admin: live, no delay ----
     fun observeManagedMatch(matchId: String): Flow<MatchDetail>
@@ -34,7 +39,9 @@ interface MatchRepository {
 
     // ---- Referee: matches ----
     fun observeMyMatches(): Flow<List<Match>>
-    suspend fun hostMatch(name: String, location: String, durationMinutes: Int, teamA: String, teamB: String, maxSubstitutions: Int = 99, formationA: String = "4-4-2", formationB: String = "4-4-2"): String
+    suspend fun hostMatch(name: String, location: String, durationMinutes: Int, teamA: String, teamB: String, maxSubstitutions: Int = 99, formationA: String = "4-4-2", formationB: String = "4-4-2", kickoffAt: kotlinx.datetime.Instant? = null): String
+    /** Sets or clears (null) the kick-off time of a match that has not started. */
+    suspend fun setKickoff(matchId: String, kickoffAt: kotlinx.datetime.Instant?)
     suspend fun updateMatch(matchId: String, name: String, location: String, teamA: String, teamB: String, formationA: String, formationB: String)
     suspend fun deleteMatch(matchId: String)
     suspend fun joinCode(matchId: String): String?
@@ -66,4 +73,16 @@ interface MatchRepository {
     suspend fun addSave(matchId: String, side: TeamSide, playerId: String?, playerName: String?)
     suspend fun deleteEvent(matchId: String, kind: EventKind, eventId: String)
     suspend fun addPenaltyKick(matchId: String, side: TeamSide, isGoal: Boolean, playerName: String? = null)
+
+    // ---- Assistant referees (another signed-in referee logs goals / cards / subs on your match) ----
+    /** Joins a match with the referee's assistant code; returns the match id. */
+    suspend fun joinAsAssistant(code: String): String
+    suspend fun assistantCode(matchId: String): String?
+    /** Replaces the code (people who already joined stay until removed). */
+    suspend fun newAssistantCode(matchId: String): String
+    suspend fun assistants(matchId: String): List<Assistant>
+    suspend fun removeAssistant(matchId: String, userId: String)
+    suspend fun leaveAssistant(matchId: String)
+    /** Referee and assistants, named on the match report. */
+    suspend fun officials(matchId: String): List<Official>
 }

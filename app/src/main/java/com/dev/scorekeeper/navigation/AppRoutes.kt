@@ -46,6 +46,8 @@ sealed class AppRoutes(val route: String) {
     object PastMatches : AppRoutes("past_matches_screen")
     object Settings : AppRoutes("settings_screen")
     object About : AppRoutes("about_screen")
+    object Following : AppRoutes("following_screen")
+    object Feedback : AppRoutes("feedback_screen")
 
     // Viewer Flow
     object Home : AppRoutes("home_screen") // Home screen for viewers

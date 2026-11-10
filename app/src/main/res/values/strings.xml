@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">ScoreKeeper</string>
+    <string name="widget_description">Live score of a match you follow</string>
 </resources>

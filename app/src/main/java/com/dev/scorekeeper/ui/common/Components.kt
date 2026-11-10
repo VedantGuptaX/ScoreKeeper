@@ -69,11 +69,15 @@ fun SlidingToggle(
     options: List<String>,
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Optional count per option, shown as a small red pill after the label (0 or missing = none). */
+    badges: List<Int> = emptyList(),
+    /** Smaller text lets five options fit on a narrow phone. */
+    fontSize: androidx.compose.ui.unit.TextUnit = 13.sp
 ) {
     BoxWithConstraints(
         modifier
-            .height(42.dp)
+            .height(48.dp)
             .clip(RoundedCornerShape(50))
             .background(SurfaceDark)
             .border(1.dp, White.copy(alpha = 0.18f), RoundedCornerShape(50))
@@ -102,7 +106,15 @@ fun SlidingToggle(
                         .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onSelect(i) },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(label, color = textColor, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(label, color = textColor, fontSize = fontSize, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                        val count = badges.getOrElse(i) { 0 }
+                        if (count > 0) Text(
+                            "$count", color = androidx.compose.ui.graphics.Color.White, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.padding(start = 6.dp).background(com.dev.scorekeeper.ui.theme.LiveRed, RoundedCornerShape(50))
+                                .padding(horizontal = 6.dp, vertical = 1.dp)
+                        )
+                    }
                 }
             }
         }

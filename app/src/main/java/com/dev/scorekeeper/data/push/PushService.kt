@@ -24,6 +24,7 @@ import javax.inject.Inject
 @AndroidEntryPoint
 class PushService : FirebaseMessagingService() {
     @Inject lateinit var follows: FollowRepository
+    @Inject lateinit var settings: com.dev.scorekeeper.data.AppSettings
 
     override fun onNewToken(token: String) {
         CoroutineScope(Dispatchers.IO).launch { follows.tokenChanged(token) }
@@ -36,23 +37,32 @@ class PushService : FirebaseMessagingService() {
         val matchId = d["matchId"].orEmpty()
 
         val nm = getSystemService(NotificationManager::class.java)
+        // Sound is a property of the channel on Android 8+, so "silent" is its own channel: still delivered and
+        // listed in the notification panel, but no sound, no vibration and no pop-up (IMPORTANCE_LOW).
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Match alerts", NotificationManager.IMPORTANCE_HIGH))
+        nm.createNotificationChannel(NotificationChannel(CHANNEL_SILENT, "Match alerts (silent)", NotificationManager.IMPORTANCE_LOW).apply {
+            setSound(null, null); enableVibration(false); enableLights(false)
+        })
+        val silent = settings.silentNotifications.value
 
         val open = Intent(Intent.ACTION_VIEW, Uri.parse("scorekeeper://match/$matchId"), this, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         val pi = PendingIntent.getActivity(this, matchId.hashCode(), open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
+        // the home-screen widget shows the same match: keep it in step with the alert, even if notifications are blocked
+        com.dev.scorekeeper.widget.ScoreWidgetUpdater.refreshInBackground(applicationContext)
         if (Build_SDK_33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         NotificationManagerCompat.from(this).notify(
             System.currentTimeMillis().toInt(),
-            NotificationCompat.Builder(this, CHANNEL)
+            NotificationCompat.Builder(this, if (silent) CHANNEL_SILENT else CHANNEL)
                 .setSmallIcon(R.drawable.ic_stat_ball)
                 .setContentTitle(title).setContentText(body)
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setPriority(if (silent) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_HIGH)
+                .setSilent(silent)   // also mutes phones older than Android 8, which have no channels
                 .setAutoCancel(true).setContentIntent(pi).build()
         )
     }
 
     private val Build_SDK_33 get() = android.os.Build.VERSION.SDK_INT >= 33
-    private companion object { const val CHANNEL = "match_alerts" }
+    private companion object { const val CHANNEL = "match_alerts"; const val CHANNEL_SILENT = "match_alerts_silent" }
 }

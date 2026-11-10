@@ -34,6 +34,7 @@ fun MatchSetupScreen(navController: NavController, vm: SetupViewModel = hiltView
     var teamB by remember { mutableStateOf("") }
     var formA by remember { mutableStateOf(Formation.DEFAULT) }
     var formB by remember { mutableStateOf(Formation.DEFAULT) }
+    var kickoff by remember { mutableStateOf<kotlinx.datetime.Instant?>(null) }
     val busy by vm.busy.collectAsState()
     val error by vm.error.collectAsState()
     val context = LocalContext.current
@@ -48,6 +49,7 @@ fun MatchSetupScreen(navController: NavController, vm: SetupViewModel = hiltView
             AppField(name, { name = it }, "Match name (e.g. City League Final)")
             AppField(venue, { venue = it }, "Venue")
             AppField(half, { half = it.filter(Char::isDigit).take(2) }, "Half length (min)", keyboardType = KeyboardType.Number)
+            com.dev.scorekeeper.ui.common.KickoffField(kickoff, { kickoff = it })
             Text("Teams (exactly two)", color = GreyText, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, modifier = Modifier.padding(top = 8.dp))
             AppField(teamA, { teamA = it }, "Team A")
             AppField(teamB, { teamB = it }, "Team B")
@@ -61,7 +63,7 @@ fun MatchSetupScreen(navController: NavController, vm: SetupViewModel = hiltView
             PrimaryButton(
                 if (busy) "Creating…" else "Create match & add players",
                 onClick = {
-                    vm.create(name, venue, halfN!!, teamA, teamB, formA, formB) { id ->
+                    vm.create(name, venue, halfN!!, teamA, teamB, formA, formB, kickoff) { id ->
                         Toast.makeText(context, "Match created", Toast.LENGTH_SHORT).show()
                         navController.navigate(AppRoutes.Roster.createRoute(id)) {
                             popUpTo(AppRoutes.MatchSetup.route) { inclusive = true }

@@ -38,6 +38,8 @@ data class Match(
     @SerialName("clock_running") val clockRunning: Boolean = false,
     @SerialName("clock_started_at") val clockStartedAt: Instant? = null,
     @SerialName("max_substitutions") val maxSubstitutions: Int = 5,
+    /** When the referee says the match starts (optional). Matches are still started by hand. */
+    @SerialName("kickoff_at") val kickoffAt: Instant? = null,
     /** Minutes per extra-time half (0 = no extra time was played). */
     @SerialName("extra_time_minutes") val extraTimeMinutes: Int = 0,
     @SerialName("team_a_formation") val teamAFormation: String = Formation.DEFAULT,

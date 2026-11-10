@@ -31,6 +31,20 @@ class DashboardViewModel @Inject constructor(private val repo: MatchRepository, 
     private var job: Job? = null
     init { load() }
 
+    val userId: String? get() = auth.currentUserId()
+    val assistBusy = MutableStateFlow(false)
+    val assistError = MutableStateFlow<String?>(null)
+    fun clearAssistError() { assistError.value = null }
+
+    fun joinAsAssistant(code: String, onJoined: (String) -> Unit) {
+        viewModelScope.launch {
+            assistBusy.value = true; assistError.value = null
+            try { onJoined(repo.joinAsAssistant(code)) }
+            catch (e: Exception) { assistError.value = friendlyError(e, "Couldn't join") }
+            finally { assistBusy.value = false }
+        }
+    }
+
     fun load() {
         job?.cancel()
         if (!auth.isRefereeLoggedIn()) { _state.value = DashboardState(loading = false, loggedIn = false); return }
@@ -51,10 +65,10 @@ class SetupViewModel @Inject constructor(private val repo: MatchRepository) : Vi
     val busy = MutableStateFlow(false)
     val error = MutableStateFlow<String?>(null)
 
-    fun create(name: String, venue: String, halfMinutes: Int, teamA: String, teamB: String, formationA: String, formationB: String, onDone: (String) -> Unit) {
+    fun create(name: String, venue: String, halfMinutes: Int, teamA: String, teamB: String, formationA: String, formationB: String, kickoffAt: kotlinx.datetime.Instant? = null, onDone: (String) -> Unit) {
         viewModelScope.launch {
             busy.value = true; error.value = null
-            try { onDone(repo.hostMatch(name.trim(), venue.trim(), halfMinutes * 2, teamA.trim(), teamB.trim(), 99, formationA, formationB)) }
+            try { onDone(repo.hostMatch(name.trim(), venue.trim(), halfMinutes * 2, teamA.trim(), teamB.trim(), 99, formationA, formationB, kickoffAt)) }
             catch (e: Exception) { error.value = friendlyError(e, "Couldn't create the match") }
             finally { busy.value = false }
         }
@@ -74,12 +88,18 @@ data class ManageUiState(
     val pending: List<com.dev.scorekeeper.data.offline.QueuedOp> = emptyList(),
     /** Waiting actions the server refused when they were finally sent. */
     val rejections: List<com.dev.scorekeeper.data.offline.Rejection> = emptyList(),
-    val syncing: Boolean = false
+    val syncing: Boolean = false,
+    /** False for an assistant referee: no phase/clock/cancel/settings controls. */
+    val isOwner: Boolean = true,
+    val assistantCode: String? = null,
+    val assistants: List<com.dev.scorekeeper.data.model.Assistant> = emptyList(),
+    val reportBusy: Boolean = false
 )
 
 @HiltViewModel
 class ManageViewModel @Inject constructor(
     private val repo: MatchRepository,
+    private val auth: AuthRepository,
     private val offline: com.dev.scorekeeper.data.offline.OfflineSync,
     savedState: SavedStateHandle
 ) : ViewModel() {
@@ -87,9 +107,16 @@ class ManageViewModel @Inject constructor(
     private val _state = MutableStateFlow(ManageUiState())
     val state: StateFlow<ManageUiState> = _state
     private var job: Job? = null
+    private var admin = false
+
+    private fun ownerOf(match: Match) = admin || (auth.currentUserId() != null && auth.currentUserId() == match.refereeId)
 
     init {
         load()
+        viewModelScope.launch {
+            admin = runCatching { repo.isAdmin() }.getOrDefault(false)
+            _state.value.detail?.let { d -> _state.update { it.copy(isOwner = ownerOf(d.match)) } }
+        }
         viewModelScope.launch { runCatching { repo.joinCode(matchId) }.onSuccess { c -> _state.update { it.copy(joinCode = c) } } }
         // waiting actions, refused actions and the sync indicator for this match
         viewModelScope.launch {
@@ -117,7 +144,42 @@ class ManageViewModel @Inject constructor(
         job = viewModelScope.launch {
             repo.observeManagedMatch(matchId)
                 .catch { e -> _state.update { it.copy(loading = false, error = friendlyError(e, "Couldn't load the match")) } }
-                .collect { d -> _state.update { it.copy(loading = false, detail = d, error = null) } }
+                .collect { d ->
+                    val owner = ownerOf(d.match)
+                    val first = _state.value.detail == null
+                    _state.update { it.copy(loading = false, detail = d, error = null, isOwner = owner) }
+                    if (first && owner) refreshAssistants()
+                }
+        }
+    }
+
+    // ---- assistant referees (owner only)
+    fun refreshAssistants() {
+        viewModelScope.launch {
+            runCatching { repo.assistantCode(matchId) }.onSuccess { c -> _state.update { it.copy(assistantCode = c) } }
+            runCatching { repo.assistants(matchId) }.onSuccess { l -> _state.update { it.copy(assistants = l) } }
+        }
+    }
+    fun newAssistantCode() = run("New assistant code") { newAssistantCode(matchId).let { c -> _state.update { it.copy(assistantCode = c) } } }
+    fun removeAssistant(userId: String) { run("Assistant removed") { removeAssistant(matchId, userId) }; refreshAssistantsSoon() }
+    private fun refreshAssistantsSoon() { viewModelScope.launch { kotlinx.coroutines.delay(600); refreshAssistants() } }
+    /** An assistant stops assisting this match. */
+    fun leaveAssistant(onDone: () -> Unit) {
+        viewModelScope.launch {
+            try { repo.leaveAssistant(matchId); onDone() } catch (e: Exception) { showMessage(friendlyError(e, "Couldn't leave")) }
+        }
+    }
+
+    // ---- match report (PDF)
+    fun buildReport(context: android.content.Context, onReady: (java.io.File) -> Unit) {
+        val d = _state.value.detail ?: return
+        viewModelScope.launch {
+            _state.update { it.copy(reportBusy = true) }
+            try {
+                val officials = runCatching { repo.officials(matchId) }.getOrDefault(emptyList())
+                onReady(MatchReport.create(context, d, officials, kotlinx.datetime.Clock.System.now()))
+            } catch (e: Exception) { showMessage(friendlyError(e, "Couldn't create the report")) }
+            finally { _state.update { it.copy(reportBusy = false) } }
         }
     }
 

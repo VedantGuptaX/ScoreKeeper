@@ -18,6 +18,15 @@ class AppSettings @Inject constructor(@ApplicationContext context: Context) {
     /** true = white on black (default), false = black on white. */
     val darkTheme: StateFlow<Boolean> = _darkTheme
 
+    private val _silentNotifications = MutableStateFlow(prefs.getBoolean(KEY_SILENT, false))
+    /** true = match alerts are still delivered but muted (no sound, vibration or pop-up); read by PushService. */
+    val silentNotifications: StateFlow<Boolean> = _silentNotifications
+
+    fun setSilentNotifications(silent: Boolean) {
+        prefs.edit().putBoolean(KEY_SILENT, silent).apply()
+        _silentNotifications.value = silent
+    }
+
     init { com.dev.scorekeeper.ui.theme.ThemeState.isDark = _darkTheme.value }
 
     fun setDarkTheme(dark: Boolean) {
@@ -31,5 +40,5 @@ class AppSettings @Inject constructor(@ApplicationContext context: Context) {
         _demoMode.value = enabled
     }
 
-    private companion object { const val KEY_DEMO = "demo_mode"; const val KEY_DARK = "dark_theme" }
+    private companion object { const val KEY_DEMO = "demo_mode"; const val KEY_DARK = "dark_theme"; const val KEY_SILENT = "silent_notifications" }
 }

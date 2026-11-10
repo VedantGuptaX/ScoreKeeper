@@ -1,6 +1,20 @@
 package com.dev.scorekeeper.ui.viewer.matchdetails
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -9,7 +23,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.clip
+import androidx.compose.material.icons.outlined.SportsSoccer
+import androidx.compose.material3.Icon
+import com.dev.scorekeeper.ui.common.AnimatedScore
+import com.dev.scorekeeper.ui.common.MatchProgress
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -75,6 +97,9 @@ fun MatchDetailScreen(
     val detail = state.detail
     val now by rememberNow(active = detail?.match?.status == MatchStatus.LIVE, delaySeconds = VIEWER_DELAY_SECONDS)
     var tab by rememberSaveable { mutableIntStateOf(viewModel.initialTab) }
+    val follow = rememberFollowController(viewModel)
+    val follows by viewModel.follows.collectAsState()
+    follow.Dialog()   // the "you're following" pop-up
 
     Column(Modifier.fillMaxSize().background(Black).statusBarsPadding()) {
         // Top bar
@@ -84,23 +109,45 @@ fun MatchDetailScreen(
                 modifier = Modifier.clickable { navController.popBackStack() }.padding(horizontal = 12.dp)
             )
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(detail?.match?.matchName ?: "Match", color = White, fontSize = 19.sp, fontWeight = FontWeight.Black, maxLines = 1)
+                Text(detail?.match?.matchName ?: "Match", color = White, fontSize = 17.sp, fontWeight = FontWeight.Black, maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 detail?.match?.location?.takeIf { it.isNotBlank() }?.let { Text(it, color = GreyText, fontSize = 12.sp, maxLines = 1) }
             }
-            if (detail != null) AlertsBell(detail.match, viewModel) else Spacer(Modifier.width(48.dp))
+            if (detail != null) {
+                ShareButton(detail, now)
+                AlertsBell(detail.match, viewModel, follow)
+            } else Spacer(Modifier.width(48.dp))
         }
 
         when {
             detail != null -> {
-                Scoreboard(detail.match, now)
+                Scoreboard(detail.match, now, goals = detail.events.filterIsInstance<GoalEvent>(), showDelayNote = true)
                 Tabs(tab) { tab = it }
-                when (tab) {
-                    0 -> Timeline(detail, now)
-                    1 -> LineupTab(detail, now, onEditLineup = if (viewModel.isOwner(detail.match.refereeId)) {
-                        { navController.navigate(com.dev.scorekeeper.navigation.AppRoutes.LineupEditor.createRoute(detail.match.id)) }
-                    } else null)
-                    else -> Info(detail, now)
+                Box(Modifier.weight(1f)) {
+                    // the page slides and fades in the direction of the tab you picked
+                    AnimatedContent(
+                        targetState = tab,
+                        modifier = Modifier.fillMaxSize(),
+                        transitionSpec = {
+                            val dir = if (targetState > initialState) 1 else -1
+                            (slideInHorizontally(tween(320, easing = FastOutSlowInEasing)) { dir * it / 5 } + fadeIn(tween(320))) togetherWith
+                                (slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { -dir * it / 5 } + fadeOut(tween(160)))
+                        },
+                        label = "detail_tab"
+                    ) { t ->
+                        when (t) {
+                            0 -> Timeline(detail, now)
+                            1 -> LineupTab(detail, now, onEditLineup = if (viewModel.isOwner(detail.match.refereeId)) {
+                                { navController.navigate(com.dev.scorekeeper.navigation.AppRoutes.LineupEditor.createRoute(detail.match.id)) }
+                            } else null,
+                                followsPlayer = { name -> viewModel.following("player", name, follows) },
+                                onFollowPlayer = { name -> follow.choose("player", name, name) })
+                            2 -> StatsTab(detail)
+                            else -> Info(detail, now)
+                        }
+                    }
                 }
+                RetentionFooter(detail, now, pinned = true)   // always in reach, quiet until the last 24 hours
             }
             state.loading -> FootballLoading()
             else -> Centered(state.error ?: "Couldn't load match", "Retry", viewModel::load)
@@ -111,18 +158,22 @@ fun MatchDetailScreen(
 // ---------------------------------------------------------------- scoreboard
 
 @Composable
-internal fun Scoreboard(match: Match, now: kotlinx.datetime.Instant) {
+internal fun Scoreboard(
+    match: Match, now: kotlinx.datetime.Instant,
+    /** Goals so far; when given, scorers are listed under each team. */
+    goals: List<GoalEvent> = emptyList(),
+    /** Viewers see the match 30 s behind the referee; say so under a live score. */
+    showDelayNote: Boolean = false
+) {
     val started = match.status != MatchStatus.UPCOMING && match.status != MatchStatus.CANCELLED
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 20.dp),
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         TeamColumn(match.teamAName, Modifier.weight(1f))
         Column(Modifier.weight(1.1f), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                if (started) "${match.teamAScore} - ${match.teamBScore}" else "vs",
-                color = White, fontSize = if (started) 40.sp else 28.sp, fontWeight = FontWeight.Black
-            )
+            if (started) AnimatedScore("${match.teamAScore} - ${match.teamBScore}", White, 40.sp)
+            else Text("vs", color = White, fontSize = 28.sp, fontWeight = FontWeight.Black)
             if (match.hasPenalties && started) {
                 Text("(${match.teamAPenaltyScore}) - (${match.teamBPenaltyScore}) pens", color = GreyText, fontSize = 12.sp)
             }
@@ -141,13 +192,49 @@ internal fun Scoreboard(match: Match, now: kotlinx.datetime.Instant) {
                     match.extraTimeMinutes > 0 -> "After extra time"
                     else -> "Full time"
                 })
-                MatchStatus.UPCOMING -> StatusText("Not started")
+                MatchStatus.UPCOMING -> if (match.kickoffAt != null) {
+                    StatusText("Kick-off ${com.dev.scorekeeper.ui.common.kickoffLabel(match.kickoffAt)}")
+                    Text(com.dev.scorekeeper.ui.common.kickoffCountdown(match.kickoffAt), color = GreyDim, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
+                } else StatusText("Not started")
                 MatchStatus.CANCELLED -> Text("Cancelled", color = LiveRed, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            }
+            if (showDelayNote && match.status == MatchStatus.LIVE) {
+                Text("Scores are ${VIEWER_DELAY_SECONDS}s behind the pitch", color = GreyDim, fontSize = 10.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp))
             }
         }
         TeamColumn(match.teamBName, Modifier.weight(1f))
     }
+    if (started) MatchProgress(match, now, Modifier.padding(horizontal = 24.dp), showLabels = true)
+    if (goals.isNotEmpty()) {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ScorerColumn(scorerLines(goals, TeamSide.A), Alignment.Start, Modifier.weight(1f))
+            ScorerColumn(scorerLines(goals, TeamSide.B), Alignment.End, Modifier.weight(1f))
+        }
+    }
+    Spacer(Modifier.height(14.dp))
     Box(Modifier.fillMaxWidth().height(1.dp).background(Hairline))
+}
+
+/** "I. Williams 8', 55'" per scorer, for the team the goals count for (own goals are tagged OG). At most 4 lines. */
+private fun scorerLines(goals: List<GoalEvent>, side: TeamSide): List<String> {
+    val lines = goals.filter { it.side == side }.sortedBy { it.matchTimeSeconds }
+        .groupBy { (it.playerName ?: "Goal") + if (it.isOwnGoal) " (OG)" else "" }
+        .map { (name, list) -> name + "  " + list.joinToString(", ") { "${it.matchTimeSeconds / 60 + 1}'" } }
+    return if (lines.size > 4) lines.take(4) + "+${lines.size - 4} more" else lines
+}
+
+@Composable
+private fun ScorerColumn(lines: List<String>, align: Alignment.Horizontal, modifier: Modifier) {
+    Column(modifier, horizontalAlignment = align, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        lines.forEach { line ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                if (align == Alignment.Start) Icon(Icons.Outlined.SportsSoccer, null, tint = GreyText, modifier = Modifier.size(12.dp))
+                Text(line, color = White.copy(alpha = 0.85f), fontSize = 12.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false))
+                if (align == Alignment.End) Icon(Icons.Outlined.SportsSoccer, null, tint = GreyText, modifier = Modifier.size(12.dp))
+            }
+        }
+    }
 }
 
 @Composable
@@ -161,17 +248,29 @@ private fun TeamColumn(name: String, modifier: Modifier) {
     }
 }
 
+/** Timeline / Lineup / Info. The underline glides to the chosen tab and the labels fade between white and grey. */
 @Composable
 private fun Tabs(selected: Int, onSelect: (Int) -> Unit) {
-    Row(Modifier.fillMaxWidth()) {
-        listOf("Timeline", "Lineup", "Info").forEachIndexed { i, label ->
-            Column(
-                Modifier.weight(1f).clickable { onSelect(i) }.padding(top = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(label, color = if (i == selected) White else GreyText, fontSize = 15.sp, fontWeight = FontWeight.Black)
-                Spacer(Modifier.height(10.dp))
-                Box(Modifier.fillMaxWidth().height(2.dp).background(if (i == selected) White else Hairline))
+    val labels = listOf("Timeline", "Lineup", "Stats", "Info")
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val segment = maxWidth / labels.size
+        val offset by animateDpAsState(
+            targetValue = segment * selected,
+            animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
+            label = "tab_indicator"
+        )
+        Column {
+            Row(Modifier.fillMaxWidth()) {
+                labels.forEachIndexed { i, label ->
+                    val color by animateColorAsState(if (i == selected) White else GreyText, tween(260), label = "tab_color")
+                    Box(
+                        Modifier.weight(1f).clickable { onSelect(i) }.padding(top = 12.dp, bottom = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) { Text(label, color = color, fontSize = 15.sp, fontWeight = FontWeight.Black) }
+                }
+            }
+            Box(Modifier.fillMaxWidth().height(2.dp).background(Hairline)) {
+                Box(Modifier.offset(x = offset).width(segment).fillMaxHeight().background(White))
             }
         }
     }
@@ -186,8 +285,24 @@ private fun Timeline(detail: MatchDetail, now: kotlinx.datetime.Instant) {
     val extra = inPeriods(3, 4)
     val second = inPeriods(2)
     val first = inPeriods(1)
+    // the score after each goal (1-0, 1-1 ...), counted in the order the goals were scored
+    val scoreAfter = remember(detail.events) {
+        var a = 0; var b = 0
+        detail.events.filterIsInstance<GoalEvent>().sortedBy { it.matchTimeSeconds }
+            .associate { g -> if (g.side == TeamSide.A) a++ else b++; g.id to "$a–$b" }
+    }
+
+    var asSentences by rememberSaveable { mutableStateOf(false) }
 
     LazyColumn(Modifier.fillMaxSize()) {
+        // the same match, two ways to read it: icons on a line, or sentences
+        item(key = "view_switch") {
+            com.dev.scorekeeper.ui.common.SlidingToggle(
+                options = listOf("Events", "Commentary"), selectedIndex = if (asSentences) 1 else 0, onSelect = { asSentences = it == 1 },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
+            )
+        }
+        if (asSentences) { commentary(detail); item { Spacer(Modifier.height(16.dp)) }; return@LazyColumn }
         if (detail.events.isEmpty() && detail.penalties.isEmpty()) item {
             Text(
                 if (match.status == MatchStatus.UPCOMING) "Match hasn't started yet." else "No events yet.", color = GreyText, fontSize = 15.sp,
@@ -196,27 +311,23 @@ private fun Timeline(detail: MatchDetail, now: kotlinx.datetime.Instant) {
         }
         if (detail.penalties.isNotEmpty()) {
             item { PeriodHeader("Penalty shoot-out  ${match.teamAPenaltyScore} - ${match.teamBPenaltyScore}") }
-            items(detail.penalties.sortedByDescending { it.penaltyShotNumber }) { PenaltyRow(it); RowLine() }
+            items(detail.penalties.sortedByDescending { it.penaltyShotNumber }) { PenaltyRow(it) }
         }
         if (extra.isNotEmpty()) {
             item { PeriodHeader("Extra time  ${match.extraTimeMinutes} + ${match.extraTimeMinutes}") }
-            items(extra) { EventRow(it); RowLine() }
+            items(extra) { EventRow(it, scoreAfter[it.id]) }
         }
         if (second.isNotEmpty()) {
             item { PeriodHeader("Second half") }
-            items(second) { EventRow(it); RowLine() }
+            items(second) { EventRow(it, scoreAfter[it.id]) }
         }
         if (first.isNotEmpty()) {
             item { PeriodHeader("First half") }
-            items(first) { EventRow(it); RowLine() }
+            items(first) { EventRow(it, scoreAfter[it.id]) }
         }
-        item { RetentionFooter(detail, now) }
+        item { Spacer(Modifier.height(16.dp)) }
     }
 }
-
-/** Thin separator line between timeline rows. */
-@Composable
-private fun RowLine() = Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(1.dp).background(White.copy(alpha = 0.2f)))
 
 @Composable
 private fun PeriodHeader(text: String) {
@@ -226,29 +337,46 @@ private fun PeriodHeader(text: String) {
     )
 }
 
-/** Home events hug the left, away events the right, minute in the middle. */
+/** One timeline row: home events on the left, away events on the right, the minute on a line running down the middle. */
 @Composable
-private fun EventRow(e: MatchEvent) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) { if (e.side == TeamSide.A) EventContent(e, Alignment.Start) }
-        Text("${e.matchTimeSeconds / 60 + 1}'", color = GreyText, fontSize = 12.sp, fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center, modifier = Modifier.width(44.dp))
-        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) { if (e.side == TeamSide.B) EventContent(e, Alignment.End) }
+private fun SpineRow(label: String, left: (@Composable () -> Unit)?, right: (@Composable () -> Unit)?) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 62.dp).height(androidx.compose.foundation.layout.IntrinsicSize.Min).padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.weight(1f).padding(vertical = 10.dp).padding(end = 8.dp), contentAlignment = Alignment.CenterEnd) { left?.invoke() }
+        Box(Modifier.width(44.dp).fillMaxHeight(), contentAlignment = Alignment.Center) {
+            Box(Modifier.width(1.5.dp).fillMaxHeight().background(White.copy(alpha = 0.18f)))
+            Box(
+                Modifier.size(34.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Black)
+                    .border(1.5.dp, White.copy(alpha = 0.4f), androidx.compose.foundation.shape.CircleShape),
+                contentAlignment = Alignment.Center
+            ) { Text(label, color = White, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1) }
+        }
+        Box(Modifier.weight(1f).padding(vertical = 10.dp).padding(start = 8.dp), contentAlignment = Alignment.CenterStart) { right?.invoke() }
     }
 }
 
 @Composable
-private fun EventContent(e: MatchEvent, align: Alignment.Horizontal) {
-    val toEnd = align == Alignment.End
+private fun EventRow(e: MatchEvent, score: String?) {
+    SpineRow(
+        "${e.matchTimeSeconds / 60 + 1}'",
+        left = if (e.side == TeamSide.A) ({ EventContent(e, onLeft = true, score = score) }) else null,
+        right = if (e.side == TeamSide.B) ({ EventContent(e, onLeft = false, score = score) }) else null
+    )
+}
+
+@Composable
+private fun EventContent(e: MatchEvent, onLeft: Boolean, score: String?) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (toEnd) EventText(e, toEnd)
+        if (onLeft) EventText(e, onLeft, score)
         EventIcon(e)
-        if (!toEnd) EventText(e, toEnd)
+        if (!onLeft) EventText(e, onLeft, score)
     }
 }
 
 @Composable
-private fun EventText(e: MatchEvent, toEnd: Boolean) {
+private fun EventText(e: MatchEvent, alignEnd: Boolean, score: String?) {
     val (title, sub) = when (e) {
         is GoalEvent -> (e.playerName ?: "Goal") to if (e.isOwnGoal) "Own goal" else "Goal"
         is CardEvent -> (e.playerName ?: "Player") to when {
@@ -258,8 +386,14 @@ private fun EventText(e: MatchEvent, toEnd: Boolean) {
         }
         is SubstitutionEvent -> "↑ ${e.playerInName ?: "—"}" to "↓ ${e.playerOutName ?: "—"}"
     }
-    Column(horizontalAlignment = if (toEnd) Alignment.End else Alignment.Start) {
-        Text(title, color = White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    Column(horizontalAlignment = if (alignEnd) Alignment.End else Alignment.Start) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(title, color = White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
+            if (score != null) Text(
+                score, color = White.copy(alpha = 0.85f), fontSize = 10.sp, fontWeight = FontWeight.ExtraBold,
+                modifier = Modifier.border(1.dp, White.copy(alpha = 0.4f), RoundedCornerShape(6.dp)).padding(horizontal = 5.dp, vertical = 1.dp)
+            )
+        }
         Text(sub, color = GreyText, fontSize = 12.sp, maxLines = 1)
     }
 }
@@ -277,12 +411,11 @@ private fun EventIcon(e: MatchEvent) {
 
 @Composable
 private fun PenaltyRow(p: PenaltyEvent) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) { if (p.side == TeamSide.A) PenaltyContent(p) }
-        Text("${p.penaltyShotNumber}", color = GreyText, fontSize = 12.sp, fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center, modifier = Modifier.width(44.dp))
-        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) { if (p.side == TeamSide.B) PenaltyContent(p) }
-    }
+    SpineRow(
+        "${p.penaltyShotNumber}",
+        left = if (p.side == TeamSide.A) ({ PenaltyContent(p) }) else null,
+        right = if (p.side == TeamSide.B) ({ PenaltyContent(p) }) else null
+    )
 }
 
 @Composable
@@ -309,6 +442,7 @@ private fun Info(detail: MatchDetail, now: kotlinx.datetime.Instant) {
             MatchStatus.PENALTY_SHOOTOUT -> "Penalty shoot-out"; MatchStatus.FINISHED -> "Finished"; MatchStatus.CANCELLED -> "Cancelled"
         }
     ) + listOfNotNull(
+        match.kickoffAt?.let { "Kick-off" to com.dev.scorekeeper.ui.common.kickoffLabel(it) },
         match.extraTimeMinutes.takeIf { it > 0 }?.let { "Extra time" to "2 × $it min" },
         match.halftimeExtraTimeSeconds.takeIf { it > 0 }?.let { "1st half added time" to "+${it / 60} min" },
         match.fulltimeExtraTimeSeconds.takeIf { it > 0 }?.let { "2nd half added time" to "+${it / 60} min" }
@@ -321,7 +455,6 @@ private fun Info(detail: MatchDetail, now: kotlinx.datetime.Instant) {
             }
             Box(Modifier.fillMaxWidth().height(1.dp).background(Hairline))
         }
-        RetentionFooter(detail, now)
     }
 }
 
@@ -342,40 +475,33 @@ private fun Centered(text: String, action: String? = null, onAction: () -> Unit 
 
 // ---------------------------------------------------------------- alerts (push notifications)
 
-/** Bell in the top bar: follow this match or either team to get goal / card / kick-off / full-time alerts. */
+/** "Follow" button in the top bar: follow this match or either team to get goal / card / kick-off / full-time alerts. */
 @Composable
-private fun AlertsBell(match: Match, viewModel: MatchDetailViewModel) {
-    val context = androidx.compose.ui.platform.LocalContext.current
+private fun AlertsBell(match: Match, viewModel: MatchDetailViewModel, follow: FollowController) {
     val follows by viewModel.follows.collectAsState()
     var open by remember { mutableStateOf(false) }
-    var pending by remember { mutableStateOf<Pair<String, String>?>(null) }
-
-    fun toggle(kind: String, target: String) = viewModel.toggleFollow(kind, target) { err ->
-        if (err != null) android.widget.Toast.makeText(context, err, android.widget.Toast.LENGTH_LONG).show()
-    }
-    // Android 13+ asks once for permission to show notifications
-    val permission = androidx.activity.compose.rememberLauncherForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (!granted) android.widget.Toast.makeText(context, "Turn on notifications for ScoreKeeper in Settings to get alerts", android.widget.Toast.LENGTH_LONG).show()
-        pending?.let { toggle(it.first, it.second) }; pending = null
-    }
-    fun choose(kind: String, target: String) {
-        open = false
-        val needsAsk = android.os.Build.VERSION.SDK_INT >= 33 && !viewModel.following(kind, target, follows) &&
-            androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) !=
-            android.content.pm.PackageManager.PERMISSION_GRANTED
-        if (needsAsk) { pending = kind to target; permission.launch(android.Manifest.permission.POST_NOTIFICATIONS) } else toggle(kind, target)
-    }
 
     val any = viewModel.following("match", match.id, follows) ||
         viewModel.following("team", match.teamAName, follows) || viewModel.following("team", match.teamBName, follows)
+    val pill = RoundedCornerShape(50)
     Box {
-        androidx.compose.material3.IconButton(onClick = { open = true }) {
-            androidx.compose.material3.Icon(
-                if (any) Icons.Filled.Notifications else Icons.Outlined.NotificationsNone,
-                contentDescription = "Alerts", tint = White
-            )
+        // the outer box is the 48dp tap target; the pill inside is what you see
+        Box(
+            Modifier.heightIn(min = 48.dp).clip(pill).clickable { open = true }.padding(horizontal = 4.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Row(
+                Modifier.clip(pill).background(if (any) White else Black)
+                    .border(1.5.dp, White.copy(alpha = if (any) 1f else 0.6f), pill)
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                androidx.compose.material3.Icon(
+                    if (any) Icons.Filled.Notifications else Icons.Outlined.NotificationsNone,
+                    contentDescription = null, tint = if (any) Black else White, modifier = Modifier.size(16.dp)
+                )
+                Text(if (any) "Following" else "Follow", color = if (any) Black else White, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+            }
         }
         androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             listOf(
@@ -386,7 +512,7 @@ private fun AlertsBell(match: Match, viewModel: MatchDetailViewModel) {
                 val on = viewModel.following(kind, target, follows)
                 androidx.compose.material3.DropdownMenuItem(
                     text = { Text((if (on) "✓ Following " else "Follow ") + label) },
-                    onClick = { choose(kind, target) }
+                    onClick = { open = false; follow.choose(kind, target, label) }
                 )
             }
         }

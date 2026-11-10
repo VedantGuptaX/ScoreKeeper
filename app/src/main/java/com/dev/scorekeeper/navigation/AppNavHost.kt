@@ -70,6 +70,8 @@ fun AppNavHost(
         composable(AppRoutes.PastMatches.route) { com.dev.scorekeeper.ui.menu.PastMatchesScreen(navController) }
         composable(AppRoutes.Settings.route) { com.dev.scorekeeper.ui.menu.SettingsScreen(navController) }
         composable(AppRoutes.About.route) { com.dev.scorekeeper.ui.menu.AboutScreen(navController) }
+        composable(AppRoutes.Following.route) { com.dev.scorekeeper.ui.viewer.FollowingScreen(navController) }
+        composable(AppRoutes.Feedback.route) { com.dev.scorekeeper.ui.menu.FeedbackScreen(navController) }
         composable(
             route = AppRoutes.Roster.route,
             arguments = listOf(navArgument("matchId") { type = NavType.StringType })

@@ -30,17 +30,23 @@ class MatchDetailViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val matchId: String = checkNotNull(savedState[AppRoutes.MatchDetails.MATCH_ID_ARG])
-    /** Which tab to open first (0 timeline, 1 lineup, 2 info); set by deep links. */
+    /** Which tab to open first (0 timeline, 1 lineup, 2 stats, 3 info); set by deep links. */
     val initialTab: Int = savedState.get<Int>("tab") ?: 0
 
     val follows: StateFlow<Set<String>> = followRepo.follows
-    fun following(kind: String, target: String, set: Set<String>) =
-        if (kind == "match") followRepo.isFollowingMatch(set, target) else followRepo.isFollowingTeam(set, target)
+    fun following(kind: String, target: String, set: Set<String>) = when (kind) {
+        "match" -> followRepo.isFollowingMatch(set, target)
+        "player" -> followRepo.isFollowingPlayer(set, target)
+        else -> followRepo.isFollowingTeam(set, target)
+    }
+
+    /** A demo match is not in the database, so what you follow from it stays on this phone. */
+    private val isDemoMatch: Boolean = !matchId.matches(Regex("[0-9a-fA-F-]{36}"))
 
     /** Follow / unfollow; [done] gets null on success or a short error text. */
     fun toggleFollow(kind: String, target: String, done: (String?) -> Unit) {
         viewModelScope.launch {
-            done(runCatching { followRepo.toggle(kind, target) }.exceptionOrNull()?.let {
+            done(runCatching { followRepo.toggle(kind, target, localOnly = isDemoMatch) }.exceptionOrNull()?.let {
                 com.dev.scorekeeper.ui.common.friendlyError(it, "Couldn't update alerts")
             })
         }

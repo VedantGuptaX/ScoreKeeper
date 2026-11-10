@@ -1,7 +1,9 @@
 package com.dev.scorekeeper.data.repository
 
 import com.dev.scorekeeper.data.model.CardEvent
+import com.dev.scorekeeper.data.model.Assistant
 import com.dev.scorekeeper.data.model.CardType
+import com.dev.scorekeeper.data.model.Official
 import com.dev.scorekeeper.data.model.EventKind
 import com.dev.scorekeeper.data.model.JoinInfo
 import com.dev.scorekeeper.data.model.Player
@@ -23,6 +25,7 @@ import kotlinx.datetime.Clock
 import kotlinx.datetime.Instant
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -79,7 +82,7 @@ class DemoMatchRepository @Inject constructor() : MatchRepository {
 
     private val upcoming = Match(
         id = "demo-up", matchCode = "SK-UP9C31", matchName = "Demo · Junior League", location = "Field B", totalDurationMinutes = 60,
-        teamAName = "Wolves", teamBName = "Bears",
+        teamAName = "Wolves", teamBName = "Bears", kickoffAt = appStart + 2.hours + 10.minutes,
     ) to emptyList<MatchEvent>()
 
     private val penalties = Match(
@@ -131,6 +134,26 @@ class DemoMatchRepository @Inject constructor() : MatchRepository {
         }
     }
 
+    override fun observeLatestEvents(): Flow<Map<String, com.dev.scorekeeper.data.model.LatestEvent>> = flow {
+        var tick = 0
+        while (true) {
+            val live = live(tick)
+            emit(listOfNotNull(
+                latestOf(live.first.id, live.second), latestOf(halftime.first.id, halftime.second)
+            ).associateBy { it.matchId })
+            delay(10_000); tick++
+        }
+    }
+
+    private fun latestOf(matchId: String, events: List<MatchEvent>): com.dev.scorekeeper.data.model.LatestEvent? =
+        events.filter { it is GoalEvent || it is CardEvent }.maxByOrNull { it.matchTimeSeconds }?.let { e ->
+            when (e) {
+                is GoalEvent -> com.dev.scorekeeper.data.model.LatestEvent(matchId, "goal", e.side, e.playerName, e.matchTimeSeconds, e.isOwnGoal)
+                is CardEvent -> com.dev.scorekeeper.data.model.LatestEvent(matchId, "card", e.side, e.playerName, e.matchTimeSeconds, false, e.cardType)
+                else -> null
+            }
+        }
+
     override fun observeMatchDetail(matchId: String): Flow<MatchDetail> = flow {
         var tick = 0
         while (true) { emit(detail(matchId, tick)); delay(10_000); tick++ }
@@ -161,7 +184,8 @@ class DemoMatchRepository @Inject constructor() : MatchRepository {
 
     // Referee actions are not available in demo mode.
     private fun demo(): Nothing = throw UnsupportedOperationException("Not available in demo mode")
-    override suspend fun hostMatch(name: String, location: String, durationMinutes: Int, teamA: String, teamB: String, maxSubstitutions: Int, formationA: String, formationB: String): String = demo()
+    override suspend fun hostMatch(name: String, location: String, durationMinutes: Int, teamA: String, teamB: String, maxSubstitutions: Int, formationA: String, formationB: String, kickoffAt: Instant?): String = demo()
+    override suspend fun setKickoff(matchId: String, kickoffAt: Instant?) = demo()
     override suspend fun updateMatch(matchId: String, name: String, location: String, teamA: String, teamB: String, formationA: String, formationB: String) = demo()
     override suspend fun deleteMatch(matchId: String) = demo()
     override suspend fun setMatchStatus(matchId: String, status: MatchStatus) = demo()
@@ -180,4 +204,11 @@ class DemoMatchRepository @Inject constructor() : MatchRepository {
     override suspend fun addSave(matchId: String, side: TeamSide, playerId: String?, playerName: String?) = demo()
     override suspend fun deleteEvent(matchId: String, kind: EventKind, eventId: String) = demo()
     override suspend fun addPenaltyKick(matchId: String, side: TeamSide, isGoal: Boolean, playerName: String?) = demo()
+    override suspend fun joinAsAssistant(code: String): String = demo()
+    override suspend fun assistantCode(matchId: String): String? = null
+    override suspend fun newAssistantCode(matchId: String): String = demo()
+    override suspend fun assistants(matchId: String): List<Assistant> = emptyList()
+    override suspend fun removeAssistant(matchId: String, userId: String) = demo()
+    override suspend fun leaveAssistant(matchId: String) = demo()
+    override suspend fun officials(matchId: String): List<Official> = emptyList()
 }

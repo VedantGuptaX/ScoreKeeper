@@ -11,6 +11,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.GroupAdd
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.NotificationsNone
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.SportsSoccer
+import androidx.compose.material3.Icon
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -27,8 +38,11 @@ import com.dev.scorekeeper.ui.theme.Hairline
 import com.dev.scorekeeper.ui.theme.SurfaceDark
 import com.dev.scorekeeper.ui.theme.White
 
-enum class MenuItem(val label: String) {
-    HOST("Host a match"), JOIN("Join a match (players)"), PROFILE("Profile"), PAST("Saved & past matches"), SETTINGS("Settings"), ABOUT("About us")
+enum class MenuItem(val label: String, val icon: ImageVector) {
+    HOST("Host a match", Icons.Outlined.SportsSoccer), JOIN("Join a match (players)", Icons.Outlined.GroupAdd),
+    PROFILE("Profile", Icons.Outlined.Person), FOLLOWING("Following", Icons.Outlined.NotificationsNone),
+    PAST("Saved & past matches", Icons.Outlined.History),
+    SETTINGS("Settings", Icons.Outlined.Settings), ABOUT("About us", Icons.Outlined.Info)
 }
 
 /** Controls opened from the avatar on the home header. */
@@ -51,13 +65,15 @@ fun MenuSheet(email: String?, onSelect: (MenuItem) -> Unit, onDismiss: () -> Uni
             }
             Spacer(Modifier.height(12.dp))
             Box(Modifier.fillMaxWidth().height(1.dp).background(Hairline))
-            MenuItem.values().forEach { item ->
+            // players join with a code and no account: a signed-in referee has no use for that entry
+            MenuItem.values().filter { email == null || it != MenuItem.JOIN }.forEach { item ->
                 Row(
                     Modifier.fillMaxWidth().clickable { onSelect(item) }.padding(horizontal = 20.dp, vertical = 18.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(item.label, color = White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Icon(item.icon, contentDescription = null, tint = White, modifier = Modifier.size(22.dp))
+                    Text(item.label, color = White, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f).padding(start = 16.dp))
                     Text("›", color = GreyText, fontSize = 22.sp)
                 }
                 Box(Modifier.fillMaxWidth().height(1.dp).background(Hairline))

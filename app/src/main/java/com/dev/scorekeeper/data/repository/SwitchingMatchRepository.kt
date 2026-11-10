@@ -21,6 +21,9 @@ class SwitchingMatchRepository @Inject constructor(
     override fun observeMatches(): Flow<List<Match>> =
         settings.demoMode.flatMapLatest { if (it) demo.observeMatches() else real.observeMatches() }
 
+    override fun observeLatestEvents(): Flow<Map<String, com.dev.scorekeeper.data.model.LatestEvent>> =
+        settings.demoMode.flatMapLatest { if (it) demo.observeLatestEvents() else real.observeLatestEvents() }
+
     override fun observeMatchDetail(matchId: String): Flow<MatchDetail> =
         settings.demoMode.flatMapLatest { if (it) demo.observeMatchDetail(matchId) else real.observeMatchDetail(matchId) }
 }

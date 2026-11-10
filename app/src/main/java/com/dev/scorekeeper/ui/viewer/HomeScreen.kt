@@ -20,6 +20,20 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.NotificationsNone
+import androidx.compose.material.icons.outlined.SportsSoccer
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.graphicsLayer
+import com.dev.scorekeeper.ui.common.FootballLoader
+import com.dev.scorekeeper.ui.common.PrimaryButton
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.focus.FocusRequester
@@ -29,6 +43,8 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -45,6 +61,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -63,7 +80,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavController
+import com.dev.scorekeeper.data.model.CardType
+import com.dev.scorekeeper.data.model.LatestEvent
 import com.dev.scorekeeper.data.model.Match
+import com.dev.scorekeeper.data.model.TeamSide
+import com.dev.scorekeeper.ui.common.AnimatedScore
+import com.dev.scorekeeper.ui.common.MatchProgress
+import com.dev.scorekeeper.ui.theme.CardYellow
 import com.dev.scorekeeper.data.model.MatchStatus
 import com.dev.scorekeeper.navigation.AppRoutes
 import com.dev.scorekeeper.ui.common.DefaultAvatar
@@ -89,22 +112,27 @@ private enum class Filter(val label: String) { ALL("All"), LIVE("Live"), UPCOMIN
  * Public home screen: no login needed. Live scores update in realtime.
  * Referees reach their tools through the "Host" button.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     navController: NavController,
     viewModel: HomeViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsState()
+    val latest by viewModel.latest.collectAsState()
     var filterIndex by rememberSaveable { mutableIntStateOf(0) }
     var menuOpen by remember { mutableStateOf(false) }
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
+    var refreshing by remember { mutableStateOf(false) }
+    val pullState = rememberPullToRefreshState()
+    val scope = rememberCoroutineScope()
     val hasQuery = searching && query.isNotBlank()
     BackHandler(enabled = searching) { searching = false; query = "" }
 
     val source = if (hasQuery) state.matches.filter { it.matchesQuery(query) } else state.matches
     val live = source.filter { it.isInProgress }
-    val upcoming = source.filter { it.status == MatchStatus.UPCOMING }
+    val upcoming = source.filter { it.status == MatchStatus.UPCOMING }.sortedWith(compareBy(nullsLast<Instant>()) { it.kickoffAt })   // next kick-off first
     val finished = source.filter { it.status == MatchStatus.FINISHED || it.status == MatchStatus.CANCELLED }
     val now by rememberNow(active = live.any { it.status == MatchStatus.LIVE }, delaySeconds = VIEWER_DELAY_SECONDS)
 
@@ -125,15 +153,11 @@ fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("ScoreKeeper", color = White, fontSize = 28.sp, fontWeight = FontWeight.Black, letterSpacing = (-0.5).sp, modifier = Modifier.weight(1f))
-                Box(
-                    Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .border(1.dp, White.copy(alpha = 0.6f), CircleShape)
-                        .clickable { searching = true },
-                    contentAlignment = Alignment.Center
-                ) { Icon(Icons.Filled.Search, contentDescription = "Search", tint = White, modifier = Modifier.size(22.dp)) }
-                Spacer(Modifier.width(10.dp))
+                // just a small magnifying glass; the box around it is only the tap target
+                Box(Modifier.size(44.dp).clip(CircleShape).clickable { searching = true }, contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.Search, contentDescription = "Search", tint = White, modifier = Modifier.size(22.dp))
+                }
+                Spacer(Modifier.width(6.dp))
                 DefaultAvatar(40.dp, Modifier.clickable { menuOpen = true })
             }
 
@@ -141,7 +165,8 @@ fun HomeScreen(
                 options = Filter.values().map { it.label },
                 selectedIndex = filterIndex,
                 onSelect = { filterIndex = it },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                badges = listOf(0, state.matches.count { it.isInProgress }, 0, 0)   // a live game is visible before you tap
             )
         }
 
@@ -181,20 +206,38 @@ fun HomeScreen(
                     hasQuery && source.isEmpty() -> CenterMessage(
                         "No match found for “${query.trim()}”.\nTry a team name or a match ID like SK-7K2M9Q."
                     )
-                    state.matches.isEmpty() -> CenterMessage("No matches yet.\nLive games will show up here.")
-                    else -> LazyColumn(
-                        modifier = Modifier.navigationBarsPadding(),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        fun section(title: String, list: List<Match>, show: Boolean) {
-                            if (!show || list.isEmpty()) return
-                            item(key = "h_$title") { SectionHeader(title, list.size) }
-                            items(list, key = { it.id }) { m -> MatchCard(m, now) { navController.navigate(AppRoutes.MatchDetails.createRoute(m.id)) } }
+                    state.matches.isEmpty() -> EmptyHome(
+                        isReferee = viewModel.isReferee(),
+                        onHost = { navController.navigate(if (viewModel.isReferee()) AppRoutes.RefereeDashboard.route else AppRoutes.Auth.route) },
+                        onJoin = { navController.navigate(AppRoutes.Join.createRoute()) },
+                        onDemo = viewModel::enableDemo
+                    )
+                    else -> PullToRefreshBox(
+                        isRefreshing = refreshing,
+                        onRefresh = { refreshing = true; viewModel.load(); scope.launch { delay(900); refreshing = false } },
+                        state = pullState,
+                        indicator = {
+                            // the app's own football spins while the list reloads
+                            Box(
+                                Modifier.align(Alignment.TopCenter).padding(top = 8.dp)
+                                    .graphicsLayer { alpha = if (refreshing) 1f else pullState.distanceFraction.coerceIn(0f, 1f) }
+                            ) { FootballLoader(size = 32.dp) }
                         }
-                        section("LIVE", live, filter == Filter.ALL || filter == Filter.LIVE)
-                        section("UPCOMING", upcoming, filter == Filter.ALL || filter == Filter.UPCOMING)
-                        section("FINISHED", finished, filter == Filter.ALL || filter == Filter.FINISHED)
+                    ) {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize().navigationBarsPadding(),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            fun section(title: String, list: List<Match>, show: Boolean) {
+                                if (!show || list.isEmpty()) return
+                                item(key = "h_$title") { SectionHeader(title, list.size) }
+                                items(list, key = { it.id }) { m -> MatchCard(m, now, latest[m.id]) { navController.navigate(AppRoutes.MatchDetails.createRoute(m.id)) } }
+                            }
+                            section("LIVE", live, filter == Filter.ALL || filter == Filter.LIVE)
+                            section("UPCOMING", upcoming, filter == Filter.ALL || filter == Filter.UPCOMING)
+                            section("FINISHED", finished, filter == Filter.ALL || filter == Filter.FINISHED)
+                        }
                     }
                 }
             }
@@ -212,6 +255,7 @@ fun HomeScreen(
                         MenuItem.HOST -> if (viewModel.isReferee()) AppRoutes.RefereeDashboard.route else AppRoutes.Auth.route
                         MenuItem.JOIN -> AppRoutes.Join.createRoute()
                         MenuItem.PROFILE -> AppRoutes.Profile.route
+                        MenuItem.FOLLOWING -> AppRoutes.Following.route
                         MenuItem.PAST -> AppRoutes.PastMatches.route
                         MenuItem.SETTINGS -> AppRoutes.Settings.route
                         MenuItem.ABOUT -> AppRoutes.About.route
@@ -223,78 +267,176 @@ fun HomeScreen(
 }
 
 @Composable
-private fun SectionHeader(title: String, count: Int) {
+internal fun SectionHeader(title: String, count: Int) {
     Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 14.dp, bottom = 0.dp)) {
         Text(title, color = GreyText, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, modifier = Modifier.weight(1f))
         Text("$count", color = GreyDim, fontSize = 12.sp)
     }
 }
 
-/** One match as a card: name + status on top, teams around the score, venue at the bottom. */
+/**
+ * One match as a card. Matches in progress get the full card (minute bar, latest event, venue); upcoming and
+ * finished matches are one compact row, so the list stays short and the live game stands out.
+ */
 @Composable
-internal fun MatchCard(match: Match, now: Instant, onClick: () -> Unit) {
-    val started = match.status != MatchStatus.UPCOMING && match.status != MatchStatus.CANCELLED
-    val finished = match.status == MatchStatus.FINISHED
+internal fun MatchCard(match: Match, now: Instant, latest: LatestEvent? = null, onClick: () -> Unit) {
+    if (match.isInProgress) LiveMatchCard(match, now, latest, onClick) else CompactMatchCard(match, onClick)
+}
+
+@Composable
+private fun LiveMatchCard(match: Match, now: Instant, latest: LatestEvent?, onClick: () -> Unit) {
     val live = match.status == MatchStatus.LIVE
-    val aWins = finished && (match.teamAScore > match.teamBScore ||
-        (match.teamAScore == match.teamBScore && match.teamAPenaltyScore > match.teamBPenaltyScore))
-    val bWins = finished && (match.teamBScore > match.teamAScore ||
-        (match.teamAScore == match.teamBScore && match.teamBPenaltyScore > match.teamAPenaltyScore))
+    val scoreText = "${match.teamAScore} - ${match.teamBScore}"
     val shape = RoundedCornerShape(20.dp)
+
+    // a goal flashes the card once
+    var lastScore by remember { mutableStateOf(scoreText) }
+    val flash = remember { Animatable(0f) }
+    LaunchedEffect(scoreText) {
+        if (scoreText != lastScore) { lastScore = scoreText; flash.snapTo(1f); flash.animateTo(0f, tween(1100)) }
+    }
 
     Column(
         Modifier
             .fillMaxWidth()
             .clip(shape)
             .background(SurfaceDark)
+            .drawBehind { drawRect(White.copy(alpha = flash.value * 0.16f)) }
             .border(1.dp, White.copy(alpha = if (live) 0.95f else 0.6f), shape)
             .clickable(onClick = onClick)
             .padding(16.dp)
     ) {
-        // Top: match name + status
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(match.matchName, color = GreyText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.weight(1f))
             Spacer(Modifier.width(8.dp))
             if (live) { LiveDot(); Spacer(Modifier.width(6.dp)) }
             Text(
-                match.statusLabel(now).let { if (it == "—") "Upcoming" else it },
-                color = if (live) LiveRed else GreyText,
+                match.statusLabel(now), color = if (live) LiveRed else GreyText,
                 fontSize = 13.sp, fontWeight = FontWeight.ExtraBold
             )
         }
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(16.dp))
 
-        // Middle: team | score | team
         Row(verticalAlignment = Alignment.CenterVertically) {
-            CardTeam(match.teamAName, dim = finished && bWins, modifier = Modifier.weight(1f))
+            CardTeam(match.teamAName, dim = false, modifier = Modifier.weight(1f))
             Column(Modifier.weight(0.9f), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    if (started) "${match.teamAScore} - ${match.teamBScore}" else "vs",
-                    color = if (live) LiveRed else White,
-                    fontSize = if (started) 32.sp else 22.sp,
-                    fontWeight = FontWeight.Black
-                )
-                if (match.hasPenalties && started) {
+                AnimatedScore(scoreText, if (live) LiveRed else White, 32.sp)
+                if (match.hasPenalties) {
                     Text("(${match.teamAPenaltyScore}) - (${match.teamBPenaltyScore}) pens", color = GreyText, fontSize = 11.sp)
                 }
             }
-            CardTeam(match.teamBName, dim = finished && aWins, modifier = Modifier.weight(1f))
+            CardTeam(match.teamBName, dim = false, modifier = Modifier.weight(1f))
         }
 
-        if (match.location.isNotBlank() || match.matchCode.isNotBlank()) {
-            Spacer(Modifier.height(16.dp))
+        MatchProgress(match, now, Modifier.padding(top = 14.dp))
+        if (latest != null) LatestEventLine(match, latest, Modifier.padding(top = 10.dp))
+
+        if (match.location.isNotBlank()) {
+            Spacer(Modifier.height(12.dp))
             Box(Modifier.fillMaxWidth().height(1.dp).background(White.copy(alpha = 0.12f)))
             Spacer(Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(match.location, color = GreyText, fontSize = 12.sp, maxLines = 1, modifier = Modifier.weight(1f))
-                if (match.matchCode.isNotBlank()) {
-                    Text(
-                        "#${match.matchCode}", color = White.copy(alpha = 0.75f), fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp
-                    )
-                }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Icon(Icons.Outlined.LocationOn, contentDescription = null, tint = GreyText, modifier = Modifier.size(14.dp))
+                Text(match.location, color = GreyText, fontSize = 12.sp, maxLines = 1)
             }
         }
+    }
+}
+
+/** "⚽ 20' M. Oyarzabal · Sharks" or "[card] 13' L. Sucic · Sharks". */
+@Composable
+private fun LatestEventLine(match: Match, e: LatestEvent, modifier: Modifier = Modifier) {
+    val team = if (e.side == TeamSide.A) match.teamAName else match.teamBName
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        if (e.kind == "goal") Text("⚽", fontSize = 13.sp)
+        else Box(Modifier.size(width = 9.dp, height = 12.dp).background(if (e.cardType == CardType.RED) LiveRed else CardYellow, RoundedCornerShape(2.dp)))
+        Text("${e.minute}'", color = White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        Text(
+            (e.playerName ?: if (e.kind == "goal") "Goal" else "Card") + (if (e.isOwnGoal) " (OG)" else "") + "  ·  $team",
+            color = GreyText, fontSize = 12.sp, maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun CompactMatchCard(match: Match, onClick: () -> Unit) {
+    val started = match.status != MatchStatus.UPCOMING && match.status != MatchStatus.CANCELLED
+    val finished = match.status == MatchStatus.FINISHED
+    val aWins = finished && (match.teamAScore > match.teamBScore ||
+        (match.teamAScore == match.teamBScore && match.teamAPenaltyScore > match.teamBPenaltyScore))
+    val bWins = finished && (match.teamBScore > match.teamAScore ||
+        (match.teamAScore == match.teamBScore && match.teamBPenaltyScore > match.teamAPenaltyScore))
+    val shape = RoundedCornerShape(18.dp)
+    // an upcoming match with a kick-off time counts down, so keep "now" fresh (once every 30 s is plenty)
+    val kickoff = match.kickoffAt?.takeIf { match.status == MatchStatus.UPCOMING }
+    val tick by androidx.compose.runtime.produceState(kotlinx.datetime.Clock.System.now(), kickoff) {
+        if (kickoff != null) while (true) { kotlinx.coroutines.delay(30_000); value = kotlinx.datetime.Clock.System.now() }
+    }
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(SurfaceDark)
+            .border(1.dp, White.copy(alpha = 0.45f), shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                listOf(match.matchName, match.location).filter { it.isNotBlank() }.joinToString("  ·  "),
+                color = GreyText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.weight(1f)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                when (match.status) { MatchStatus.UPCOMING -> "Upcoming"; MatchStatus.CANCELLED -> "Cancelled"; else -> "FT" },
+                color = GreyText, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TeamBadge(match.teamAName, size = 32.dp)
+                Text(match.teamAName, color = if (finished && bWins) GreyDim else White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            }
+            Column(Modifier.padding(horizontal = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    when {
+                        started -> "${match.teamAScore} - ${match.teamBScore}"
+                        kickoff != null -> com.dev.scorekeeper.ui.common.kickoffLabel(kickoff, tick)
+                        else -> "vs"
+                    },
+                    color = if (started || kickoff != null) White else GreyText,
+                    fontSize = if (started) 22.sp else if (kickoff != null) 16.sp else 16.sp, fontWeight = FontWeight.Black
+                )
+                val sub = when {
+                    match.hasPenalties && started -> "(${match.teamAPenaltyScore}) - (${match.teamBPenaltyScore}) pens"
+                    kickoff != null -> com.dev.scorekeeper.ui.common.kickoffCountdown(kickoff, tick)
+                    match.status == MatchStatus.UPCOMING -> setUpText(match.createdAt)
+                    else -> null
+                }
+                if (sub != null) Text(sub, color = GreyText, fontSize = 11.sp, maxLines = 1)
+            }
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                Text(match.teamBName, color = if (finished && aWins) GreyDim else White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                    modifier = Modifier.weight(1f, fill = false))
+                TeamBadge(match.teamBName, size = 32.dp)
+            }
+        }
+    }
+}
+
+/** Matches have no scheduled kick-off (the referee starts them), so an upcoming row says how long ago it was set up. */
+private fun setUpText(createdAt: Instant?): String {
+    if (createdAt == null) return "Not started"
+    val ago = kotlinx.datetime.Clock.System.now() - createdAt
+    return when {
+        ago.inWholeMinutes < 1 -> "Set up just now"
+        ago.inWholeMinutes < 60 -> "Set up ${ago.inWholeMinutes} min ago"
+        ago.inWholeHours < 24 -> "Set up ${ago.inWholeHours} h ago"
+        else -> "Set up ${ago.inWholeDays} d ago"
     }
 }
 
@@ -305,6 +447,32 @@ private fun CardTeam(name: String, dim: Boolean, modifier: Modifier = Modifier) 
         Text(
             name, color = if (dim) GreyDim else White, fontSize = 14.sp, fontWeight = FontWeight.Bold,
             maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.Center
+        )
+    }
+}
+
+/** Shown when no match exists yet: says what is going on and what to do next. */
+@Composable
+private fun EmptyHome(isReferee: Boolean, onHost: () -> Unit, onJoin: () -> Unit, onDemo: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)
+    ) {
+        Icon(Icons.Outlined.SportsSoccer, contentDescription = null, tint = GreyDim, modifier = Modifier.size(72.dp))
+        Spacer(Modifier.height(4.dp))
+        Text("No matches right now", color = White, fontSize = 22.sp, fontWeight = FontWeight.Black)
+        Text(
+            "Live games show up here as soon as a referee starts one.", color = GreyText, fontSize = 14.sp, lineHeight = 20.sp,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.widthIn(max = 280.dp)
+        )
+        Spacer(Modifier.height(8.dp))
+        PrimaryButton("Host a match", onHost, Modifier.widthIn(max = 280.dp).fillMaxWidth())
+        // a signed-in referee has no use for the player join code (same rule as the menu)
+        if (!isReferee) PrimaryButton("Join with a code", onJoin, Modifier.widthIn(max = 280.dp).fillMaxWidth(), outlined = true)
+        Text(
+            "Try demo mode", color = GreyText, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+            textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
+            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onDemo).padding(horizontal = 12.dp, vertical = 10.dp)
         )
     }
 }

@@ -73,6 +73,10 @@ class MatchRepositoryImpl @Inject constructor(
         supabase.postgrest.rpc("viewer_matches", buildJsonObject { put("p_limit", 200) }).decodeList<Match>()
     }
 
+    override fun observeLatestEvents(): Flow<Map<String, com.dev.scorekeeper.data.model.LatestEvent>> = pollingQuery(VIEWER_POLL_MS) {
+        supabase.postgrest.rpc("viewer_latest_events").decodeList<com.dev.scorekeeper.data.model.LatestEvent>().associateBy { it.matchId }
+    }
+
     override fun observeMatchDetail(matchId: String): Flow<MatchDetail> = pollingQuery(VIEWER_POLL_MS) {
         val dto = supabase.postgrest.rpc("viewer_match_detail", buildJsonObject { put("p_match", matchId) })
             .data.takeIf { it.isNotBlank() && it != "null" }
@@ -179,21 +183,27 @@ class MatchRepositoryImpl @Inject constructor(
 
     override fun observeMyMatches(): Flow<List<Match>> = liveQuery(listOf("matches")) {
         val uid = supabase.auth.currentUserOrNull()?.id ?: throw Exception("Please log in")
-        val admin = isAdmin()      // admins see every match, referees only their own
-        supabase.from("matches").select {
-            if (!admin) filter { eq("referee_id", uid) }
-            order("created_at", Order.DESCENDING)
-        }.decodeList<Match>()
+        // Row-level security already limits this to: my matches, matches I assist, and (admins) everything
+        supabase.from("matches").select { order("created_at", Order.DESCENDING) }.decodeList<Match>()
     }
 
     override suspend fun hostMatch(
         name: String, location: String, durationMinutes: Int, teamA: String, teamB: String, maxSubstitutions: Int,
-        formationA: String, formationB: String
+        formationA: String, formationB: String, kickoffAt: kotlinx.datetime.Instant?
     ): String = rpc("host_match", buildJsonObject {
         put("p_name", name); put("p_location", location); put("p_duration", durationMinutes)
         put("p_team_a", teamA); put("p_team_b", teamB); put("p_max_subs", maxSubstitutions)
         put("p_formation_a", formationA); put("p_formation_b", formationB)
+        if (kickoffAt != null) put("p_kickoff", kickoffAt.toString())
     }).trim('"')
+
+    override suspend fun setKickoff(matchId: String, kickoffAt: kotlinx.datetime.Instant?) {
+        wrap {
+            supabase.from("matches").update({
+                if (kickoffAt == null) setToNull("kickoff_at") else set("kickoff_at", kickoffAt.toString())
+            }) { filter { eq("id", matchId) } }
+        }
+    }
 
     override suspend fun updateMatch(matchId: String, name: String, location: String, teamA: String, teamB: String, formationA: String, formationB: String) {
         wrap {
@@ -215,6 +225,29 @@ class MatchRepositoryImpl @Inject constructor(
         supabase.from("match_secrets").select { filter { eq("match_id", matchId) } }
             .decodeList<SecretRow>().firstOrNull()?.joinToken
     }
+
+    // ------------------------------------------------------------------ assistant referees
+
+    override suspend fun joinAsAssistant(code: String): String =
+        rpc("join_as_assistant", buildJsonObject { put("p_code", code.trim()) }).trim('"')
+
+    override suspend fun assistantCode(matchId: String): String? =
+        rpc("assistant_code", buildJsonObject { put("p_match", matchId) }).trim('"').takeIf { it.isNotBlank() && it != "null" }
+
+    override suspend fun newAssistantCode(matchId: String): String =
+        rpc("new_assistant_code", buildJsonObject { put("p_match", matchId) }).trim('"')
+
+    override suspend fun assistants(matchId: String): List<com.dev.scorekeeper.data.model.Assistant> =
+        kotlinx.serialization.json.Json { ignoreUnknownKeys = true }.decodeFromString(rpc("list_assistants", buildJsonObject { put("p_match", matchId) }))
+
+    override suspend fun removeAssistant(matchId: String, userId: String) {
+        rpc("remove_assistant", buildJsonObject { put("p_match", matchId); put("p_user", userId) })
+    }
+
+    override suspend fun leaveAssistant(matchId: String) { rpc("leave_assistant", buildJsonObject { put("p_match", matchId) }) }
+
+    override suspend fun officials(matchId: String): List<com.dev.scorekeeper.data.model.Official> =
+        kotlinx.serialization.json.Json { ignoreUnknownKeys = true }.decodeFromString(rpc("match_officials", buildJsonObject { put("p_match", matchId) }))
 
     // ------------------------------------------------------------------ referee: lifecycle & clock
     // Every action goes through op(): sent right away when there is signal, otherwise saved on the phone and

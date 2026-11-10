@@ -123,7 +123,13 @@ internal fun lateral(p: Player): Int = when (p.pos) {
 }
 
 @Composable
-fun LineupTab(detail: MatchDetail, now: kotlinx.datetime.Instant, onEditLineup: (() -> Unit)? = null) {
+fun LineupTab(
+    detail: MatchDetail, now: kotlinx.datetime.Instant, onEditLineup: (() -> Unit)? = null,
+    /** Is this player (by name) followed? Used for the Follow button on the player card. */
+    followsPlayer: (String) -> Boolean = { false },
+    /** Follow / unfollow a player; null hides the button. */
+    onFollowPlayer: ((String) -> Unit)? = null
+) {
     val starters = detail.players.filter { !it.isSubstitute }
     var selected by remember { mutableStateOf<Player?>(null) }
     if (detail.players.isEmpty()) {
@@ -146,9 +152,14 @@ fun LineupTab(detail: MatchDetail, now: kotlinx.datetime.Instant, onEditLineup: 
             TeamHalf(detail, starters.filter { it.side == TeamSide.B }, detail.match.teamBName, detail.match.teamBFormation, attackingDown = false) { selected = it }
         }
         SubstitutesSection(detail) { selected = it }
-        RetentionFooter(detail, now)
     }
-    selected?.let { PlayerCard(it, detail) { selected = null } }
+    selected?.let { p ->
+        PlayerCard(
+            p, detail, followed = followsPlayer(p.name),
+            onFollow = onFollowPlayer?.let { f -> { f(p.name); selected = null } },
+            onClose = { selected = null }
+        )
+    }
 }
 
 @Composable
@@ -357,7 +368,7 @@ private fun BenchRow(p: Player, onPlayer: (Player) -> Unit, status: @Composable 
 
 /** Tap a player: details, and who they were replaced by / came on for. */
 @Composable
-private fun PlayerCard(p: Player, d: MatchDetail, onClose: () -> Unit) {
+private fun PlayerCard(p: Player, d: MatchDetail, followed: Boolean, onFollow: (() -> Unit)?, onClose: () -> Unit) {
     val st = statsFor(p, d)
     val subs = d.events.filterIsInstance<SubstitutionEvent>()
     val offEv = subs.firstOrNull { it.side == p.side && (it.playerOutId == p.id || (it.playerOutId == null && it.playerOutName == p.name)) }
@@ -368,6 +379,11 @@ private fun PlayerCard(p: Player, d: MatchDetail, onClose: () -> Unit) {
     AlertDialog(
         onDismissRequest = onClose, containerColor = SurfaceDark,
         confirmButton = { TextButton(onClick = onClose) { Text("Close", color = White, fontWeight = FontWeight.ExtraBold) } },
+        dismissButton = if (onFollow == null) null else ({
+            TextButton(onClick = onFollow) {
+                Text(if (followed) "Following ✓" else "Follow", color = White, fontWeight = FontWeight.ExtraBold)
+            }
+        }),
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 PlayerAvatar(p.photoUrl, p.name, 52.dp)

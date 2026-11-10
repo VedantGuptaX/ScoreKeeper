@@ -8,6 +8,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -30,6 +31,10 @@ import com.dev.scorekeeper.ui.viewer.MatchCard
 fun RefereeDashboardScreen(navController: NavController, vm: DashboardViewModel = hiltViewModel()) {
     val state by vm.state.collectAsState()
     val now by rememberNow(active = state.matches.any { it.status == MatchStatus.LIVE })
+    var assisting by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    if (assisting) AssistDialog(vm, onClose = { assisting = false }, onJoined = { id ->
+        assisting = false; navController.navigate(AppRoutes.LiveMatchControl.createRoute(id))
+    })
 
     ScreenScaffold(if (state.isAdmin) "Admin · all matches" else "Referee", { navController.popBackStack() }) {
         when {
@@ -42,7 +47,7 @@ fun RefereeDashboardScreen(navController: NavController, vm: DashboardViewModel 
             }
             else -> Box(Modifier.fillMaxSize()) { LazyColumn(
                 Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 112.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 176.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 item {
@@ -59,11 +64,15 @@ fun RefereeDashboardScreen(navController: NavController, vm: DashboardViewModel 
                         }
                     }
                     state.matches.isEmpty() -> item {
-                        Text("You haven't hosted a match yet.", color = GreyText, fontSize = 15.sp,
+                        Text("You haven't hosted or assisted a match yet.", color = GreyText, fontSize = 15.sp,
                             modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp), textAlign = TextAlign.Center)
                     }
                     else -> items(state.matches, key = { it.id }) { m ->
-                        MatchCard(m, now) { navController.navigate(AppRoutes.LiveMatchControl.createRoute(m.id)) }
+                        Column {
+                            if (!state.isAdmin && m.refereeId != vm.userId) Text("ASSISTANT REFEREE", color = GreyText, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.2.sp, modifier = Modifier.padding(start = 6.dp, bottom = 4.dp))
+                            MatchCard(m, now) { navController.navigate(AppRoutes.LiveMatchControl.createRoute(m.id)) }
+                        }
                     }
                 }
             }
@@ -71,8 +80,27 @@ fun RefereeDashboardScreen(navController: NavController, vm: DashboardViewModel 
                 Box(
                     Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding()
                         .background(com.dev.scorekeeper.ui.theme.Black).padding(horizontal = 16.dp, vertical = 14.dp)
-                ) { PrimaryButton("＋  Host a new match", { navController.navigate(AppRoutes.MatchSetup.route) }) }
+                ) { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PrimaryButton("＋  Host a new match", { navController.navigate(AppRoutes.MatchSetup.route) })
+                    PrimaryButton("Assist a match (enter code)", { assisting = true }, outlined = true)
+                } }
             }
         }
+    }
+}
+
+
+@androidx.compose.runtime.Composable
+private fun AssistDialog(vm: DashboardViewModel, onClose: () -> Unit, onJoined: (String) -> Unit) {
+    var code by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }
+    val busy by vm.assistBusy.collectAsState()
+    val error by vm.assistError.collectAsState()
+    com.dev.scorekeeper.ui.common.AppDialog(
+        "Assist a match", if (busy) "Joining…" else "Join", { vm.clearAssistError(); onClose() },
+        { vm.joinAsAssistant(code, onJoined) }, confirmEnabled = code.trim().length >= 6 && !busy
+    ) {
+        Text("Enter the 6-character code the referee shared with you.", color = GreyText, fontSize = 13.sp)
+        com.dev.scorekeeper.ui.common.AppField(code, { code = it.uppercase().take(8); vm.clearAssistError() }, "Assistant code")
+        error?.let { Text(it, color = com.dev.scorekeeper.ui.theme.LiveRed, fontSize = 13.sp) }
     }
 }
