@@ -83,5 +83,7 @@ class HomeViewModel @Inject constructor(
 
     fun isReferee(): Boolean = auth.isRefereeLoggedIn()
     fun email(): String? = auth.currentUserEmail()
-    fun enableDemo() = settings.setDemoMode(true)
+    /** Whether this account may use demo mode (invite only). */
+    val demoAvailable: StateFlow<Boolean> = settings.demoModeAvailable
+    fun enableDemo() = settings.setDemoMode(true)   // ignored unless demo mode was granted
 }

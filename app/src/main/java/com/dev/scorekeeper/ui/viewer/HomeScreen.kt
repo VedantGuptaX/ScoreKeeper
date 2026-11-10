@@ -4,6 +4,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -106,6 +111,8 @@ import com.dev.scorekeeper.ui.theme.LiveRed
 import com.dev.scorekeeper.ui.theme.White
 import kotlinx.datetime.Instant
 
+private const val SEARCH_PAGE = -1
+
 private enum class Filter(val label: String) { ALL("All"), LIVE("Live"), UPCOMING("Upcoming"), FINISHED("Finished") }
 
 /**
@@ -120,6 +127,7 @@ fun HomeScreen(
 ) {
     val state by viewModel.state.collectAsState()
     val latest by viewModel.latest.collectAsState()
+    val demoAvailable by viewModel.demoAvailable.collectAsState()
     var filterIndex by rememberSaveable { mutableIntStateOf(0) }
     var menuOpen by remember { mutableStateOf(false) }
     var searching by rememberSaveable { mutableStateOf(false) }
@@ -142,31 +150,46 @@ fun HomeScreen(
             .background(Black)
             .statusBarsPadding()
     ) {
-        if (searching) {
-            SearchBar(query = query, onQuery = { query = it }, onClose = { searching = false; query = "" })
-        } else {
-            // Header: bold wordmark + search + avatar that opens the menu
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("ScoreKeeper", color = White, fontSize = 28.sp, fontWeight = FontWeight.Black, letterSpacing = (-0.5).sp, modifier = Modifier.weight(1f))
-                // just a small magnifying glass; the box around it is only the tap target
-                Box(Modifier.size(44.dp).clip(CircleShape).clickable { searching = true }, contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.Search, contentDescription = "Search", tint = White, modifier = Modifier.size(22.dp))
+        // The header and the search bar fade into each other, and the filter tabs fold away, so nothing jumps.
+        AnimatedContent(
+            targetState = searching,
+            transitionSpec = {
+                (fadeIn(tween(240, delayMillis = 70)) togetherWith fadeOut(tween(110))) using
+                    SizeTransform(clip = false) { _, _ -> tween(280, easing = FastOutSlowInEasing) }
+            },
+            label = "header_or_search"
+        ) { isSearching ->
+            if (isSearching) {
+                SearchBar(query = query, onQuery = { query = it }, onClose = { searching = false; query = "" })
+            } else {
+                // Header: bold wordmark + search + avatar that opens the menu
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("ScoreKeeper", color = White, fontSize = 28.sp, fontWeight = FontWeight.Black, letterSpacing = (-0.5).sp, modifier = Modifier.weight(1f))
+                    // just a small magnifying glass; the box around it is only the tap target
+                    Box(Modifier.size(44.dp).clip(CircleShape).clickable { searching = true }, contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.Search, contentDescription = "Search", tint = White, modifier = Modifier.size(22.dp))
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    DefaultAvatar(40.dp, Modifier.clickable { menuOpen = true })
                 }
-                Spacer(Modifier.width(6.dp))
-                DefaultAvatar(40.dp, Modifier.clickable { menuOpen = true })
             }
-
+        }
+        AnimatedVisibility(
+            visible = !searching,
+            enter = expandVertically(tween(280, easing = FastOutSlowInEasing)) + fadeIn(tween(220, delayMillis = 60)),
+            exit = shrinkVertically(tween(280, easing = FastOutSlowInEasing)) + fadeOut(tween(110))
+        ) {
             SlidingToggle(
                 options = Filter.values().map { it.label },
                 selectedIndex = filterIndex,
                 onSelect = { filterIndex = it },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                badges = listOf(0, state.matches.count { it.isInProgress }, 0, 0)   // a live game is visible before you tap
+                badges = listOf(0, if (state.matches.any { it.isInProgress }) 1 else 0, 0, 0)   // a dot when a game is on, never how many
             )
         }
 
@@ -189,19 +212,23 @@ fun HomeScreen(
                 }
         ) {
             AnimatedContent(
-                targetState = if (searching) 0 else filterIndex,
+                targetState = if (searching) SEARCH_PAGE else filterIndex,
                 transitionSpec = {
-                    val dir = if (targetState > initialState) 1 else -1
-                    (slideInHorizontally { dir * it / 5 } + fadeIn()) togetherWith (slideOutHorizontally { -dir * it / 5 } + fadeOut())
+                    if (initialState == SEARCH_PAGE || targetState == SEARCH_PAGE) {
+                        fadeIn(tween(220)) togetherWith fadeOut(tween(120))     // opening or closing search: fade, do not slide
+                    } else {
+                        val dir = if (targetState > initialState) 1 else -1
+                        (slideInHorizontally { dir * it / 5 } + fadeIn()) togetherWith (slideOutHorizontally { -dir * it / 5 } + fadeOut())
+                    }
                 },
                 label = "filter_content"
             ) { idx ->
-                val filter = Filter.values()[idx]
+                val filter = if (idx == SEARCH_PAGE) Filter.ALL else Filter.values()[idx]   // search looks through all matches
                 when {
                     state.loading -> FootballLoading()
                     state.error != null && state.matches.isEmpty() -> CenterMessage(
                         "Couldn't load matches.\nCheck your connection.", action = "Retry", onAction = viewModel::load,
-                        secondary = "Try demo mode", onSecondary = viewModel::enableDemo
+                        secondary = if (demoAvailable) "Try demo mode" else null, onSecondary = viewModel::enableDemo
                     )
                     hasQuery && source.isEmpty() -> CenterMessage(
                         "No match found for “${query.trim()}”.\nTry a team name or a match ID like SK-7K2M9Q."
@@ -210,7 +237,7 @@ fun HomeScreen(
                         isReferee = viewModel.isReferee(),
                         onHost = { navController.navigate(if (viewModel.isReferee()) AppRoutes.RefereeDashboard.route else AppRoutes.Auth.route) },
                         onJoin = { navController.navigate(AppRoutes.Join.createRoute()) },
-                        onDemo = viewModel::enableDemo
+                        onDemo = if (demoAvailable) viewModel::enableDemo else null
                     )
                     else -> PullToRefreshBox(
                         isRefreshing = refreshing,
@@ -231,7 +258,7 @@ fun HomeScreen(
                         ) {
                             fun section(title: String, list: List<Match>, show: Boolean) {
                                 if (!show || list.isEmpty()) return
-                                item(key = "h_$title") { SectionHeader(title, list.size) }
+                                item(key = "h_$title") { SectionHeader(title) }
                                 items(list, key = { it.id }) { m -> MatchCard(m, now, latest[m.id]) { navController.navigate(AppRoutes.MatchDetails.createRoute(m.id)) } }
                             }
                             section("LIVE", live, filter == Filter.ALL || filter == Filter.LIVE)
@@ -267,10 +294,10 @@ fun HomeScreen(
 }
 
 @Composable
-internal fun SectionHeader(title: String, count: Int) {
+internal fun SectionHeader(title: String) {
+    // deliberately no count: people should not be told how many matches are live, upcoming or finished
     Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 14.dp, bottom = 0.dp)) {
         Text(title, color = GreyText, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, modifier = Modifier.weight(1f))
-        Text("$count", color = GreyDim, fontSize = 12.sp)
     }
 }
 
@@ -453,7 +480,7 @@ private fun CardTeam(name: String, dim: Boolean, modifier: Modifier = Modifier) 
 
 /** Shown when no match exists yet: says what is going on and what to do next. */
 @Composable
-private fun EmptyHome(isReferee: Boolean, onHost: () -> Unit, onJoin: () -> Unit, onDemo: () -> Unit) {
+private fun EmptyHome(isReferee: Boolean, onHost: () -> Unit, onJoin: () -> Unit, onDemo: (() -> Unit)?) {
     Column(
         Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)
@@ -469,7 +496,8 @@ private fun EmptyHome(isReferee: Boolean, onHost: () -> Unit, onJoin: () -> Unit
         PrimaryButton("Host a match", onHost, Modifier.widthIn(max = 280.dp).fillMaxWidth())
         // a signed-in referee has no use for the player join code (same rule as the menu)
         if (!isReferee) PrimaryButton("Join with a code", onJoin, Modifier.widthIn(max = 280.dp).fillMaxWidth(), outlined = true)
-        Text(
+        // only for accounts granted demo mode; everyone else never sees this
+        if (onDemo != null) Text(
             "Try demo mode", color = GreyText, fontSize = 13.sp, fontWeight = FontWeight.Bold,
             textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
             modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onDemo).padding(horizontal = 12.dp, vertical = 10.dp)
@@ -513,17 +541,22 @@ private fun Match.matchesQuery(raw: String): Boolean {
 private fun SearchBar(query: String, onQuery: (String) -> Unit, onClose: () -> Unit) {
     val focus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    // 0 -> 1 while the bar opens: the field grows from the right (where the magnifier was) to full width
+    val reveal = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { reveal.animateTo(1f, tween(300, easing = FastOutSlowInEasing)) }
+    // bring the keyboard up only once the bar has mostly opened, so the two animations do not fight
+    LaunchedEffect(Unit) { delay(240); focus.requestFocus() }
     Row(
         Modifier.fillMaxWidth().padding(start = 8.dp, end = 16.dp, top = 14.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(Modifier.size(44.dp).clip(CircleShape).clickable(onClick = onClose), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(44.dp).clip(CircleShape).graphicsLayer { alpha = reveal.value }.clickable(onClick = onClose), contentAlignment = Alignment.Center) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Close search", tint = White)
         }
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
         Row(
             Modifier
-                .weight(1f)
+                .fillMaxWidth(0.2f + 0.8f * reveal.value)
                 .height(44.dp)
                 .clip(RoundedCornerShape(50))
                 .background(SurfaceDark)
@@ -548,6 +581,7 @@ private fun SearchBar(query: String, onQuery: (String) -> Unit, onClose: () -> U
                 Icon(Icons.Filled.Close, contentDescription = "Clear", tint = GreyText,
                     modifier = Modifier.size(20.dp).clickable { onQuery("") })
             }
+        }
         }
     }
 }

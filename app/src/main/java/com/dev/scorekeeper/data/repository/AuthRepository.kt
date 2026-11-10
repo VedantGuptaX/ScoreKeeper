@@ -37,6 +37,12 @@ interface AuthRepository {
      */
     suspend fun logoutReferee()
 
+    /**
+     * Re-reads which invite-only features the signed-in account has been granted and passes them to the app settings.
+     * Guests get none. With no connection the last known grant is kept.
+     */
+    suspend fun refreshExperimentalAccess()
+
     /** Email of the signed-in referee, or null for guests. */
     fun currentUserEmail(): String?
 

@@ -112,19 +112,19 @@ private fun FollowingContent(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (teamKeys.isNotEmpty()) {
-            item(key = "h_teams") { SectionHeader("TEAMS", teamKeys.size) }
+            item(key = "h_teams") { SectionHeader("TEAMS") }
             items(teamKeys, key = { "t_$it" }) { key ->
                 val name = matches.flatMap { listOf(it.teamAName, it.teamBName) }.firstOrNull { it.trim().lowercase() == key } ?: tidy(key)
                 FollowedRow(name, "Team") { stop("team", key) }
             }
         }
         if (playerKeys.isNotEmpty()) {
-            item(key = "h_players") { SectionHeader("PLAYERS", playerKeys.size) }
+            item(key = "h_players") { SectionHeader("PLAYERS") }
             items(playerKeys, key = { "p_$it" }) { key -> FollowedRow(tidy(key), "Player") { stop("player", key) } }
         }
         fun group(title: String, list: List<Match>) {
             if (list.isEmpty()) return
-            item(key = "h_$title") { SectionHeader(title, list.size) }
+            item(key = "h_$title") { SectionHeader(title) }
             items(list, key = { it.id }) { m ->
                 Column {
                     MatchCard(m, now, latest[m.id]) { onOpen(m) }

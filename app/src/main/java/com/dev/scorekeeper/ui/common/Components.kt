@@ -70,7 +70,7 @@ fun SlidingToggle(
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    /** Optional count per option, shown as a small red pill after the label (0 or missing = none). */
+    /** Optional marker per option: a non-zero value shows a small red dot after the label. It never shows the number itself. */
     badges: List<Int> = emptyList(),
     /** Smaller text lets five options fit on a narrow phone. */
     fontSize: androidx.compose.ui.unit.TextUnit = 13.sp
@@ -109,11 +109,7 @@ fun SlidingToggle(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(label, color = textColor, fontSize = fontSize, fontWeight = FontWeight.ExtraBold, maxLines = 1)
                         val count = badges.getOrElse(i) { 0 }
-                        if (count > 0) Text(
-                            "$count", color = androidx.compose.ui.graphics.Color.White, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold,
-                            modifier = Modifier.padding(start = 6.dp).background(com.dev.scorekeeper.ui.theme.LiveRed, RoundedCornerShape(50))
-                                .padding(horizontal = 6.dp, vertical = 1.dp)
-                        )
+                        if (count > 0) Box(Modifier.padding(start = 6.dp).size(8.dp).background(com.dev.scorekeeper.ui.theme.LiveRed, CircleShape))
                     }
                 }
             }

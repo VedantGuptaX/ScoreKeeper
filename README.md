@@ -31,7 +31,7 @@ Live scores for local football. Anyone can follow a match without an account. Re
 - Join a match with a code and no account.
 
 **App**
-- Demo mode with simulated matches that works offline.
+- Demo mode with simulated matches that works offline. It is an invite-only experimental feature (see below).
 - Silent notifications: alerts still arrive but without sound, vibration or pop-up.
 - Dark and light themes.
 - Feedback from About us: email, a 1 to 10 rating and a message.
@@ -69,7 +69,7 @@ supabase/
    SUPABASE_ANON_KEY=your-anon-key
    DEMO_MODE_DEFAULT=false
    ```
-   Set `DEMO_MODE_DEFAULT=true` to start the app on simulated matches.
+   Set `DEMO_MODE_DEFAULT=true` in your own developer builds to have demo mode available and on by default. Released builds should leave it `false`.
 3. Put your Firebase `google-services.json` in `app/`.
 4. Set up the database. Run `supabase/schema.sql`, then every file in `supabase/migrations/` in filename order. Use the Supabase SQL editor, or with the CLI:
    ```
@@ -82,7 +82,26 @@ supabase/
    ./gradlew installDebug
    ```
 
-Demo mode needs none of the backend steps, so you can try the app with only steps 1 to 3 and 6.
+A developer build with `DEMO_MODE_DEFAULT=true` needs none of the backend steps, so you can try the app with only steps 1 to 3 and 6.
+
+## Invite-only (experimental) features
+
+Some features are switched on per account by an admin and cannot be turned on by users or referees. Today that is **demo mode**. Guests never have it.
+
+**How a person gets it.** A signed-in person who tries to switch Demo mode on (Settings, Experimental features) gets a pop-up asking for a reason and a description. The request is saved in the `access_requests` table by the `request_access` function. You answer it in the Supabase dashboard (Table Editor, `access_requests`): change the row's `status` to `approved`, `denied` (add an `admin_note`) or, later, `revoked`. A database trigger then grants or removes the feature on the person's account. They see the result next time they open Settings with a connection. People can only read their own requests; they cannot change or delete any.
+
+**How the grant is stored.** As a list of feature names in the account's Supabase *app metadata* under `experimental_features`. App metadata can only be written with admin rights, so a signed-in user cannot give it to themselves. The app reads it after sign-in and each time it starts, and keeps a copy on the phone so a granted tester can still use it offline. If the grant is removed, the feature turns itself off the next time the app can reach the server.
+
+**Ready-made SQL** is in the `user-auth/` folder: grant directly, revoke, list, review and approve or deny requests. See `user-auth/README.md`. For example, to grant demo mode straight to one account without a request:
+
+```sql
+update auth.users
+set raw_app_meta_data = coalesce(raw_app_meta_data, '{}'::jsonb)
+  || jsonb_build_object('experimental_features', '["demo_mode"]'::jsonb)
+where lower(email) = lower('vedant@scorekeeper.com');
+```
+
+That statement replaces the account's whole feature list, so if it already has other features, include them in the array.
 
 ## How it works
 

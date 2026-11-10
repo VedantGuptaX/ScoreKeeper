@@ -16,7 +16,8 @@ class EmailNotVerifiedException : Exception("Please verify your email to continu
  */
 @Singleton
 class AuthRepositoryImpl @Inject constructor(
-    private val supabase: SupabaseClient
+    private val supabase: SupabaseClient,
+    private val settings: com.dev.scorekeeper.data.AppSettings
 ) : AuthRepository {
 
     private val auth get() = supabase.auth
@@ -43,6 +44,7 @@ class AuthRepositoryImpl @Inject constructor(
                 this.email = email.trim()
                 this.password = password
             }
+            readGrant()      // the sign-in response already carries the account's app metadata
             true
         } catch (e: Exception) {
             val msg = e.message.orEmpty()
@@ -58,6 +60,18 @@ class AuthRepositoryImpl @Inject constructor(
 
     override suspend fun logoutReferee() {
         runCatching { auth.signOut() }
+        settings.setExperimentalFeatures(emptySet())   // a signed-out phone is a guest again: no experimental features
+    }
+
+    /** Takes the granted features from the current session's user (app metadata is server-side, users cannot edit it). */
+    private fun readGrant() {
+        settings.setExperimentalFeatures(com.dev.scorekeeper.data.ExperimentalAccess.parse(auth.currentUserOrNull()?.appMetadata))
+    }
+
+    override suspend fun refreshExperimentalAccess() {
+        if (auth.currentSessionOrNull() == null) { settings.setExperimentalFeatures(emptySet()); return }
+        // ask the server for the account as it is now, so a new or removed grant shows up; offline, keep what we had
+        runCatching { auth.retrieveUserForCurrentSession(updateSession = true) }.onSuccess { readGrant() }
     }
 
     override fun currentUserEmail(): String? = auth.currentUserOrNull()?.email
